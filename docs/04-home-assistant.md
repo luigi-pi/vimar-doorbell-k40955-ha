@@ -238,6 +238,73 @@ dashboard, graph them, or use them in automations (for example, press the reboot
 *Memory available* stays very low). If your entity ids differ, check *Settings → Devices → Vimar
 K40955* and adjust the ids at the end of the pop-up in `door_view.yaml`.
 
+## 4.9 Away from home (remote access)
+
+**Symptom.** The video works on your home Wi-Fi and on some other Wi-Fi networks, but on a mobile network
+(SIM) the card shows the loading spinner forever. The logs look normal: the relay starts, `play accepted` is
+logged, go2rtc connects the audio source. Only the delivery to the phone fails.
+
+**Why.** Starting the video has two parts:
+
+1. *Signalling*: the phone asks Home Assistant for the stream. This goes through your normal Home Assistant
+   address, so it works from anywhere.
+2. *The media*: go2rtc sends the video straight to the phone over WebRTC (go2rtc listens on port 8555, TCP and UDP).
+   Without any open port, go2rtc and the phone find each other with a public STUN server and *UDP hole
+   punching* (both send packets at each other at the same moment). This is go2rtc's default and it works
+   when both routers keep one outside port per phone/go2rtc socket.
+
+Some mobile networks do not: their carrier NAT gives a different outside port for every destination
+("symmetric NAT"). The outside address that the phone learned from the STUN server is then useless for
+reaching your home, the packets are dropped, and the connection never forms. go2rtc's own documentation says
+that this affects about 20 % of users.
+
+**How to check whether your mobile network is symmetric.** On the phone, on mobile data, open
+`https://webrtc.github.io/samples/src/content/peerconnection/trickle-ice/`, add a second STUN server
+(`stun:stun.cloudflare.com:3478`) next to the preselected Google one, and press *Gather candidates*. Compare the
+port of the two `srflx` lines (IPv4):
+
+| Result | Meaning |
+|---|---|
+| same outside port for both servers | not symmetric; hole punching should work, look for another cause |
+| different outside ports | symmetric NAT: the phone cannot be reached by hole punching |
+| no `srflx` line | UDP to the STUN servers is blocked on that network |
+
+Observed once (2026-12-02): the same phone, same socket, got different outside ports from two STUN servers on
+mobile data (symmetric), and one port kept as it was on a Wi-Fi network (works). The test shows what the phone's
+network does; it does not by itself prove that this is why a given video fails. The go2rtc log with
+`log: webrtc: debug` shows what the phone and go2rtc actually exchange.
+
+**What fixes it.** The home side must accept a connection that the phone starts. A symmetric NAT on the phone's
+side is then harmless.
+
+| Option | Notes |
+|---|---|
+| VPN into the home network (WireGuard, Tailscale) | no port opened to the internet; talk-back keeps working; the phone behaves as if it were at home. Recommended |
+| Forward 8555 (TCP and UDP) | see below |
+| TURN relay on a server of your own | works everywhere; needs a server and credentials in go2rtc's `ice_servers` |
+| a card in `mode: mse` | video and door audio through the normal Home Assistant address; no microphone, so no talk-back |
+
+**Forwarding 8555.** On the router forward port 8555, **TCP and UDP**, to the machine that runs go2rtc (not a DMZ,
+UPnP off), make sure the add-on or container publishes that port, and tell go2rtc its outside address in
+`go2rtc.yaml`:
+
+```yaml
+webrtc:
+  candidates:
+    - stun:8555        # dynamic home IP: go2rtc finds the outside address itself (go2rtc docs)
+    # - 203.0.113.10:8555   # or a fixed public address
+```
+
+Security notes (not an audit; 8555 itself has no known advisory that was found, which does not prove it is safe):
+
+- Forward **only 8555**. Never forward go2rtc's web port **1984** (or 8554): the go2rtc API can add `exec:` streams,
+  so reaching it means running commands on the machine. Published go2rtc advisories concern that API and web UI
+  (GHSL-2023-205 to -207; ZDI-26-560, command injection fixed in go2rtc 1.9.14).
+- Keep go2rtc current (at least 1.9.14); for the built-in or add-on version, update Home Assistant or the add-on.
+- The port carries only WebRTC sessions that were set up through your logged-in Home Assistant, and the media is
+  encrypted. It still is a new internet-facing service (a WebRTC stack) that port scanners will find.
+- Check from a mobile network, with Wi-Fi off, that `http://<your public address>:1984` and `:8554` do **not** answer.
+
 ## Notes & limits
 
 - Video is **H.264 Main, 352×288**. Chrome and the Android app play it over WebRTC (with microphone).
@@ -294,5 +361,6 @@ makes the failure visible.
 | No video, log says *wrong key* | fetch the stream key again (4.2); is the key lock active (3.4)? |
 | Video works, no door audio / no talk‑back | `vimaraudio started` in the status (3.4); HTTPS internal URL and Autoplay (4.7) |
 | The indoor monitor says *device occupied* | a phone or dashboard is showing the video; close it (see the note in 4.6) |
+| The video spins forever on mobile data, works on Wi-Fi | the phone's mobile network cannot be reached for the media (symmetric NAT): see [4.9](#49-away-from-home-remote-access) |
 | The video keeps running with the phone locked | look for `vimar.card … page hidden` in the logs; none means the app did not deliver `visibilitychange` (note the app version); `hidden_ends_call` (4.6); the go2rtc line in 4.3 |
 | The indoor monitor's screen is interrupted every few minutes | a stale viewer keeps the relay alive: every relay restart opens a new session on the monitor. Look at `session end:` lines and their `ran … s` |
