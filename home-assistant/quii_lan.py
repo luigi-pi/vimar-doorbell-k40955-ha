@@ -17,6 +17,10 @@ CPacket frames (00 00 01 E0..EA, 20-byte header, H.264 Annex-B payload). Keep-al
 Viewing makes the monitor request the outdoor camera (ACB 40 01, T34): the first ~1 s is black.
 
 usage: quii_lan.py <monitor ip> <stream_credentials.json> [--channel 1] [--stream 1] [--log FILE] [--notify URL] [--log-webhook URL]
+       quii_lan.py <monitor ip> <stream_credentials.json> --probe SECONDS      key check only, no video
+  --probe SECONDS: ask the monitor to start the live view and report if it answers. One line on stdout, exit code
+                0 = play accepted (the key is good), 3 = no reply (key wrong / rotated: docs/key-rotation.md),
+                4 = play rejected, 5 = cannot connect / no setup answer, 1 = other error
   --log FILE: append messages and errors to FILE (go2rtc does not always show exec stderr)
   --notify URL: POST to URL (an HA webhook) once when the monitor sends its hang-up notice, i.e. when someone
                 swipes the remote-connection page away on the indoor monitor (T57); the monitor closes the
@@ -282,8 +286,73 @@ def notify(url):
     threading.Thread(target=post, daemon=True).start()
 
 
+_stage = "start"     # where run() is, so that a timeout says what was waited for (see main())
+
+KEY_HINT = ("the monitor ignores a live open that is encrypted with a wrong key, so a timeout here almost always means "
+            "that stream_credentials.json no longer holds the monitor's current stream key (the monitor changes it "
+            "when its SyncTime passes). Check: python3 tools/vimar.py keyguard <monitor_ip>; fix: docs/key-rotation.md")
+
+
+def probe(host, cred_path, channel, stream, seconds):
+    """--probe SECONDS: does the monitor accept this stream key? One line on stdout, exit code:
+    0 play accepted (key good), 3 no reply (key wrong/rotated, or the monitor is hung), 4 play rejected,
+    5 cannot connect / setup failed, 1 anything else."""
+    cred = json.load(open(cred_path, encoding="utf-8"))
+    key = cred["stream_key"].encode("utf-8")
+    if len(key) != 32:
+        print("PROBE error: stream_key must be 32 bytes")
+        return 1
+    auth = cred["auth_code"]
+    password = auth if len(auth) >= 64 else hashlib.sha256(auth.encode("utf-8")).hexdigest()
+    t0 = time.monotonic()
+    try:
+        sock = socket.create_connection((host, 34567), timeout=10)
+    except OSError as e:
+        print(f"PROBE no connection to {host}:34567: {e}")
+        return 5
+    try:
+        sock.settimeout(10)
+        sock.sendall(b"\xA9" + b"\0" * 31)
+        try:
+            setup = recv_exact(sock, 32)
+        except socket.timeout:
+            print("PROBE connected, but no answer to the setup packet within 10 s (monitor busy or hung?)")
+            return 5
+        if setup[0] != 0xA9 or setup[9] != 0 or setup[10] != 2 or setup[11] != 1:
+            print("PROBE setup refused or unsupported crypto profile")
+            return 5
+        path = f"/mode=real&idc={channel}&ids={stream}&ap=2"
+        body = b"adminapp2&&" + password.encode() + b"\0" + path.encode() + b"\0"
+        sock.sendall(packet(key, body, 0x01, play_param=1, channel=channel, stream_flag=stream - 1))
+        while time.monotonic() - t0 < seconds:
+            sock.settimeout(max(0.2, seconds - (time.monotonic() - t0)))
+            try:
+                h = aes(recv_exact(sock, 32), key, True)
+            except socket.timeout:
+                break
+            if h[0] in PLAY_REPLY_TYPES:
+                if h[11] != 0:
+                    print(f"PROBE play rejected (status {h[11]}): the key works, the monitor refused the request")
+                    return 4
+                print(f"PROBE OK: play accepted after {time.monotonic() - t0:.1f} s, the stream key is good")
+                return 0
+            if not 0 < int.from_bytes(h[9:11], "little") <= MAX_PAYLOAD:
+                continue
+            # other packets (media of a still-open earlier session, keepalives): not the answer, ignore
+        print(f"PROBE NO REPLY within {seconds:.0f} s: {KEY_HINT}")
+        return 3
+    except (OSError, ConnectionError) as e:
+        print(f"PROBE error: {e}")
+        return 1
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
 def run(host, cred_path, channel, stream, notify_url=None):
-    global _sock
+    global _sock, _stage
     cred = json.load(open(cred_path, encoding="utf-8"))
     key = cred["stream_key"].encode("utf-8")
     if len(key) != 32:
@@ -293,8 +362,10 @@ def run(host, cred_path, channel, stream, notify_url=None):
 
     single_instance(host)
     t_conn = time.monotonic()
+    _stage = "connect"
     sock = _sock = socket.create_connection((host, 34567), timeout=15)
     sock.settimeout(15)
+    _stage = "setup"
     sock.sendall(b"\xA9" + b"\0" * 31)                                  # setup
     setup = recv_exact(sock, 32)
     if setup[0] != 0xA9 or setup[9] != 0:
@@ -304,6 +375,7 @@ def run(host, cred_path, channel, stream, notify_url=None):
     path = f"/mode=real&idc={channel}&ids={stream}&ap=2"
     body = b"adminapp2&&" + password.encode() + b"\0" + path.encode() + b"\0"
     sock.sendall(packet(key, body, 0x01, play_param=1, channel=channel, stream_flag=stream - 1))
+    _stage = "open"
     log(f"connected to {host}, live open sent ({path})")
 
     out = sys.stdout.buffer
@@ -338,6 +410,7 @@ def run(host, cred_path, channel, stream, notify_url=None):
                     sys.exit(f"quii_lan: play rejected (status {h[11]})")
                 if not playing:
                     log(f"play accepted after {time.monotonic() - t_conn:.1f} s")
+                    _stage = "stream"
                     _session["playing"] = True
                 playing = True
             continue
@@ -394,6 +467,7 @@ def main():
 
     try:
         log_file = take_option("--log")
+        probe_s = take_option("--probe")
         notify_url = take_option("--notify")
         log_webhook_url = take_option("--log-webhook")
         channel = int(take_option("--channel", 1))
@@ -421,6 +495,12 @@ def main():
     except Exception as e:
         log(f"cannot import cryptography with {sys.executable} (Python {sys.version.split()[0]}): {e}", "ERROR")
         sys.exit(1)
+    if probe_s is not None:                                     # key check, no video: see probe()
+        try:
+            sys.exit(probe(args[0], args[1], channel, stream, float(probe_s)))
+        except (ValueError, KeyError, OSError) as e:
+            print(f"PROBE error: {type(e).__name__}: {e}")
+            sys.exit(1)
     try:
         run(args[0], args[1], channel, stream, notify_url)
     except BrokenPipeError:                                     # go2rtc closed the pipe before it signalled us
@@ -429,8 +509,21 @@ def main():
         _session["reason"] = _session["reason"] or "interrupted"
     except (OSError, ConnectionError) as e:
         extra = " (after the hang-up notice: the monitor ends the session 10 s later)" if _session["hangup_notice"] else ""
-        _session["reason"] = f"{e}{extra}"
-        log(f"error: {e}{extra}", "ERROR")
+        timed_out = isinstance(e, TimeoutError)
+        if timed_out and _stage == "open":
+            what = f"NO REPLY to the live open (waited 15 s): {KEY_HINT}"
+        elif timed_out and _stage == "setup":
+            what = "connected, but the monitor did not answer the setup packet within 15 s (monitor busy or hung?)"
+        elif timed_out and _stage == "connect":
+            what = f"cannot connect to {sys.argv[-2] if len(sys.argv) > 2 else 'the monitor'}:34567 (15 s): monitor off, wrong address or network"
+        elif timed_out:
+            what = "the monitor stopped sending (15 s) after the stream had started"
+        elif _stage == "connect":
+            what = f"cannot connect to the monitor: {e}"
+        else:
+            what = f"connection lost while {_stage}: {e}"
+        _session["reason"] = f"{what}{extra}"
+        log(f"error: {what}{extra}", "ERROR")
         sys.exit(1)
     except SystemExit as e:
         if isinstance(e.code, str) and e.code:

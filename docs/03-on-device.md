@@ -141,6 +141,7 @@ Each line is one command on the PC, followed by `ssh root@<MONITOR_IP> reboot`.
 | Switch off only the Lua patch | `ssh root@<MONITOR_IP> "touch /mntfs/vimarbridge/disable-lua"` |
 | Switch off only the audio helper | `ssh root@<MONITOR_IP> "touch /mntfs/vimarbridge/disable-audio"` |
 | Switch off only the key lock (and HQ video) | `ssh root@<MONITOR_IP> "touch /mntfs/vimarbridge/disable-app"` |
+| Switch off only the key guard ([key-rotation.md](key-rotation.md)) | `ssh root@<MONITOR_IP> "touch /mntfs/vimarbridge/disable-keyguard"` |
 | Switch a part on again | the same line with `rm` instead of `touch` |
 | Remove this step completely | `ssh root@<MONITOR_IP> "touch /mntfs/vimarbridge/disable"`, reboot, then `ssh root@<MONITOR_IP> "rm -rf /mntfs/vimarbridge"` |
 
@@ -150,6 +151,12 @@ If the bridge ever stops, `boot.sh` gives the door bus back to the monitor's own
 it, so the intercom keeps working on its own. If the key‑lock copy of the main program does not
 start, `boot.sh` falls back to the original by itself; if the HQ video copy does not start, it goes
 back to the key-lock copy and sets the quality to normal.
+
+## Key guard
+
+`install` also copies `keyguard.sh`. Once the video works, run `python3 tools/vimar.py keyguard <MONITOR_IP> --creds
+<your stream_credentials.json>` so the monitor keeps its stream key from changing by itself every 7 days. Details and
+manual recovery: [key-rotation.md](key-rotation.md).
 
 ## Changing something later
 

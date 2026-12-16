@@ -41,7 +41,15 @@ pick_app() {                   # sets APP / INI from $D/app.mode
     fi
 }
 pick_app
+# key guard (keyguard.sh, docs/key-rotation.md): mainapp rewrites its stream key when its SyncTime has passed.
+# Runs before every mainapp start (mainapp is stopped then); puts the saved key back and logs what it did.
+key_guard() {
+    [ -x $D/keyguard.sh ] || return 0
+    $D/keyguard.sh apply 2>&1 | while read -r kl kt; do bootlog "${kl:-INFO}" "key guard: $kt"; done
+    return 0
+}
 start_mainapp() {
+    key_guard
     cd /usr/local/app
     setsid env -i \
         TSLIB_ROOT=/usr/local TSLIB_TSDEVICE=/dev/input/event0 USER=root \

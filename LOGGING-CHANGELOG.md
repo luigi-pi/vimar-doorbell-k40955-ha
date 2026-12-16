@@ -19,3 +19,13 @@ Device diagnostics are best-effort (QoS 0, non-retained and non-blocking); local
 - `go2rtc.example.yaml`, `docs/04-home-assistant.md`: killsignal, logger table, background behaviour, troubleshooting rows.
 
 Tested: card logic and DOM tests (Playwright, Chromium); `quii_lan.py` against a fake monitor and the real go2rtc 1.9.9 (viewer leaves, monitor closes, camera off, HA down, HA slow); a full chain (real `video-rtc.js` WebRTC in Chromium → go2rtc → relay → fake monitor) with page timers frozen as in the Android app. Not tested: the real K40955 / mainapp, the Android app itself (`visibilitychange` delivery with frozen timers is taken from the app source), the `vimarbridge.c` change on the device (syntax-checked only).
+
+## Stream key guard, `getkey` that never fails silently
+
+- Cause of the "video stops, no reply to the live open" incident: the monitor renews its stream key when `mainapp` starts after `SyncTime`; the saved key is then silently wrong ([docs/key-rotation.md](docs/key-rotation.md)).
+- `on-device/keyguard.sh` (new) + `boot.sh` `key_guard()`: before every mainapp start restores the saved key state if it changed and keeps `SyncTime` ahead; logs `key guard: …` (boot.log, HA `vimar.supervisor`). `vimar.py keyguard` tests the key and saves the state; `status` shows it; `install.sh`/`install` copy it.
+- `quii_lan.py`: stage-aware errors (`NO REPLY to the live open … key`, setup timeout, cannot connect, stream stalled) and `--probe SECONDS` (exit 0/3/4/5/1).
+- `vimar.py getkey`: log file `work/getkey.log`, ssh time limits, guaranteed cleanup of `/tmp/vgetkey`, final `RESULT:` line, diagnostics when the label search fails (saved key tested against the monitor, monitor state, label-free candidate search verified against the monitor).
+- `vgetkey`: `-K` (candidates), `-P` (present/absent).
+
+Tested on this PC only: `keyguard.sh` under dash (unchanged / overdue / rotated / CR endings / early clock / no saved state), `--probe` and the relay error text against a fake monitor (right key, wrong key, reject, no setup, refused), `vgetkey -K/-P` against a host process, `getkey` and `keyguard` against a fake `ssh`. Not tested: the real monitor (busybox shell, the real ini), the ARM build of `vgetkey`.

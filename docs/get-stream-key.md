@@ -73,15 +73,26 @@ and remove it afterwards with `ssh <MONITOR_IP> "rm -f /tmp/vgetkey"`. Build `vg
 
 ## If the key is not found
 
-`vgetkey -k` looks for a 32‑character value next to a `DeviceKey2` label in `mainapp`'s memory. If a
-future firmware stores it differently, the command says so and `getkey` stops without writing.
+`getkey` never stops silently. Every run appends to `work/getkey.log` (no key or auth code in it; `--log FILE`
+to change) and ends with `RESULT: OK` or `RESULT: FAILED`. Every `ssh` step has a time limit.
 
-- See how the key is stored: `/tmp/vgetkey -C '<a key you already have>' $PID` prints the bytes
-  around it, so you can spot the label (pass it with `--label`).
-- Confirm `mainapp` is running: `ssh <MONITOR_IP> "ps | grep -v grep | grep mainapp"`.
-- If it still cannot be found, the quii‑helper method
-  ([4.2](04-home-assistant.md#42-get-the-stream-key-one-time)) still works. Please also
-  [open an issue](https://github.com/luigi-pi/vimar-doorbell-k40955-ha/issues) so the anchor can be updated.
+When the `DeviceKey2` label search finds nothing, `getkey` explains why before it stops:
+
+1. It **tests the key you already have** against the monitor (`quii_lan.py --probe`; needs `--from <your
+   stream_credentials.json>` and the `cryptography` module on the PC). *Accepted* = nothing changed, only the
+   reader's search is outdated, keep your file. *No reply* = the monitor changed its key
+   ([key-rotation.md](key-rotation.md)).
+2. It logs the monitor's state (program path, uptime, `SyncTime`, key-guard state).
+3. It searches **without the label** (`vgetkey -K`: every 32-character letter/digit value in memory) and tests
+   each candidate against the monitor. Only a key the monitor accepts is used, so a wrong value can never be written.
+
+Needs a current `dist/vgetkey` (rebuild with `on-device/getkey/build.sh`; an old one reports `unknown option`).
+
+By hand: `/tmp/vgetkey -P '<a key you already have>' $PID` says `present N` / `absent` (no value printed);
+`/tmp/vgetkey -C '<key>' $PID` prints the bytes around it (**contains the key, do not paste it**); pass a
+different label with `--label`. Otherwise the quii-helper method
+([4.2](04-home-assistant.md#42-get-the-stream-key-one-time)) still works, but it returns the cloud's copy, which
+is stale after a rotation. Please also [open an issue](https://github.com/luigi-pi/vimar-doorbell-k40955-ha/issues).
 
 ## Privacy
 

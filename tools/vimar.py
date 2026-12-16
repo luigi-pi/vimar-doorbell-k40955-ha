@@ -8,6 +8,8 @@ Needs Python 3.8 or newer and the "ssh" program (built into Windows 10/11, Linux
     python tools/vimar.py backup  <MONITOR_IP>    copy the monitor's whole flash to this PC and verify it (step 2)
     python tools/vimar.py install <MONITOR_IP>    install the bridge, audio helper, Lua patch and key lock (step 3)
     python tools/vimar.py status  <MONITOR_IP>    show what is running on the monitor
+    python tools/vimar.py getkey  <MONITOR_IP>    read the video stream key from the running monitor (docs/get-stream-key.md)
+    python tools/vimar.py keyguard <MONITOR_IP>   check the saved stream key and save the monitor's key state (docs/key-rotation.md)
 
 Run it from the top folder of this kit. Add -h to a command for its options.
 """
@@ -47,13 +49,17 @@ def target(host):
     return host if "@" in host else "root@" + host
 
 
-def ssh(host, command, stdin=None, capture=False, check=True):
-    """Run one command on the monitor. Returns (exit code, output bytes if capture)."""
+def ssh(host, command, stdin=None, capture=False, check=True, timeout=None):
+    """Run one command on the monitor. Returns (exit code, output bytes if capture).
+    timeout: seconds; a command that takes longer stops the program with a message (never hangs silently)."""
     if not shutil.which("ssh"):
         die("the 'ssh' program was not found. Windows: Settings > System > Optional features > OpenSSH Client.")
-    r = subprocess.run(["ssh"] + SSH_OPTS + [target(host), command],
-                       stdin=stdin if stdin is not None else subprocess.DEVNULL,
-                       stdout=subprocess.PIPE if capture else None)
+    try:
+        r = subprocess.run(["ssh"] + SSH_OPTS + [target(host), command],
+                           stdin=stdin if stdin is not None else subprocess.DEVNULL,
+                           stdout=subprocess.PIPE if capture else None, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        die("the monitor did not finish this command within %d s (it may be busy or hung):\n  %s" % (timeout, command[:120]))
     if r.returncode == 255:
         die("cannot log in to %s.\n"
             "  - is the address right and the monitor switched on? (ping %s)\n"
@@ -341,7 +347,7 @@ def cmd_install(a):
     pem_clean.unlink()
     print("bridge.conf, broker.pem")
     # keep the previous programs as *.prev (roll back: see docs/03-on-device.md)
-    ssh(host, "cd %s && for f in vimarbridge vimaraudio vimarlog boot.sh media.conf; do [ -e $f ] && cp -p $f $f.prev; done; true" % REMOTE)
+    ssh(host, "cd %s && for f in vimarbridge vimaraudio vimarlog boot.sh keyguard.sh media.conf; do [ -e $f ] && cp -p $f $f.prev; done; true" % REMOTE)
     upload(host, dist / "vimarbridge", REMOTE + "/vimarbridge", "755")
     upload(host, dist / "vimaraudio", REMOTE + "/vimaraudio", "755")
     upload(host, dist / "vimarlog", REMOTE + "/vimarlog", "755")
@@ -349,7 +355,11 @@ def cmd_install(a):
     boot_clean.write_bytes(unix_text(boot))
     upload(host, boot_clean, REMOTE + "/boot.sh", "755")
     boot_clean.unlink()
-    print("vimarbridge, vimaraudio, vimarlog, boot.sh")
+    kg_clean = work / "keyguard.sh.upload"
+    kg_clean.write_bytes(unix_text(need(TOP / "on-device" / "keyguard.sh", "The kit is incomplete.")))
+    upload(host, kg_clean, REMOTE + "/keyguard.sh", "755")
+    kg_clean.unlink()
+    print("vimarbridge, vimaraudio, vimarlog, boot.sh, keyguard.sh")
     ssh(host, "cd %s && printf 'ha_ip=%s\\n' > media.conf && chmod 644 media.conf && rm -f disable disable-audio" % (REMOTE, ha_ip))
     if lua_file:
         upload(host, lua_file, REMOTE + "/lua/base.lua", "644")
@@ -412,7 +422,102 @@ def write_credentials(out, stream_key, auth_code):
         pass
 
 
+# ---------------------------------------------------------------------------- stream key: probe
+def load_probe():
+    """The relay's own key check (home-assistant/quii_lan.py --probe), usable from here. None if this PC lacks 'cryptography'."""
+    import importlib.util
+    path = TOP / "home-assistant" / "quii_lan.py"
+    if not path.exists():
+        return None
+    try:
+        from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+        spec = importlib.util.spec_from_file_location("quii_lan_probe", str(path))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception:
+        return None
+    mod.Cipher, mod.algorithms, mod.modes = Cipher, algorithms, modes
+    return mod
+
+
+def probe_key(mod, host, key, auth, seconds=3.0):
+    """Ask the monitor if it accepts this stream key. Returns (exit code, text). 0 = accepted, 3 = no reply (wrong/rotated key)."""
+    import contextlib, io, json
+    fd, tmp = tempfile.mkstemp(suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"stream_key": key, "auth_code": auth}, f)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            try:
+                rc = mod.probe(host.split("@")[-1], tmp, 1, 1, seconds)
+            except Exception as e:           # never let a probe problem look like "key wrong"
+                print("PROBE error: %s: %s" % (type(e).__name__, e))
+                rc = 1
+        return rc, buf.getvalue().strip()
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def read_credentials(path):
+    import json
+    try:
+        d = json.load(open(path, encoding="utf-8"))
+        if valid_key(d.get("stream_key", "")) and d.get("auth_code"):
+            return d["stream_key"], d["auth_code"]
+    except (ValueError, OSError, AttributeError):
+        pass
+    return None, None
+
+
+# --------------------------------------------------------------------------------------- getkey
 def cmd_getkey(a):
+    """Reads the key and writes a log (default work/getkey.log, no secrets in it) so that a failure is never silent:
+    the last line is always 'RESULT: OK ...' or 'RESULT: FAILED ...', and a failure also prints what was checked."""
+    import time
+    logpath = Path(a.log) if a.log else TOP / "work" / "getkey.log"
+    try:
+        logpath.parent.mkdir(parents=True, exist_ok=True)
+        logf = open(logpath, "a", encoding="utf-8")
+    except OSError as e:
+        print("(cannot write the log %s: %s - continuing without)" % (logpath, e))
+        logf = None
+
+    def glog(msg, show=False):
+        if logf:
+            logf.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+            logf.flush()
+        if show:
+            print(msg)
+
+    glog("---- getkey %s (vimar.py)" % a.monitor)
+    try:
+        _getkey(a, glog)
+    except SystemExit as e:
+        msg = str(e.code) if e.code not in (None, 0) else ""
+        glog("RESULT: FAILED - " + " ".join(msg.split()))
+        if logf:
+            logf.close()
+        if msg:
+            sys.stderr.write("\nRESULT: FAILED (details in %s)\n" % logpath)
+        raise
+    except KeyboardInterrupt:
+        glog("RESULT: FAILED - interrupted")
+        raise
+    except Exception as e:                  # a bug here must not look like a silent stop either
+        glog("RESULT: FAILED - %s: %s" % (type(e).__name__, e))
+        sys.stderr.write("\nRESULT: FAILED - unexpected %s: %s (details in %s)\n" % (type(e).__name__, e, logpath))
+        raise
+    glog("RESULT: OK")
+    print("RESULT: OK (log: %s)" % logpath)
+    if logf:
+        logf.close()
+
+
+def _getkey(a, glog):
     import json
     host = a.monitor
     vg = need(Path(a.dist) / "vgetkey", DIST_HINT)
@@ -420,40 +525,62 @@ def cmd_getkey(a):
         die("%s is not a program for the monitor (ARM)" % vg)
 
     step("finding mainapp on the monitor")
-    _, out = ssh(host, "pidof mainapp", capture=True)
+    _, out = ssh(host, "pidof mainapp", capture=True, check=False, timeout=30)
     pids = out.decode("ascii", "replace").split()
+    glog("mainapp pids: %s" % (pids or "none"))
     if not pids:
         die("mainapp is not running. Wait a minute after boot, then try again.")
 
-    step("copying the reader to the monitor (/tmp, removed afterwards)")
-    upload(host, vg, "/tmp/vgetkey", "755")
+    # what we already have (never printed)
+    saved_key, saved_auth = None, None
+    for cand in (a.verify, a.from_file, a.out):
+        if cand and Path(cand).exists():
+            saved_key, saved_auth = read_credentials(cand)
+            if saved_key:
+                break
 
-    step("reading the stream key and auth token from mainapp's memory")
-    key, auth_mem = "", ""
-    for pid in pids:
-        rc, res = ssh(host, "/tmp/vgetkey -k -l %s %s" % (a.label, pid), capture=True, check=False)
-        good = sorted({ln.strip() for ln in res.decode("ascii", "replace").splitlines() if valid_key(ln.strip())})
-        if len(good) > 1:
-            ssh(host, "rm -f /tmp/vgetkey", check=False)
-            die("found %d different 32-char values near the %r label; cannot choose.\n"
-                "  Look by hand (docs/get-stream-key.md) and pass the right one with --key." % (len(good), a.label))
-        if good:
-            key = good[0]
-            # the auth token sits in memory as app_token[<token>]
-            _, ares = ssh(host, "/tmp/vgetkey -b '%s' '%s' %s" % (a.auth_open, a.auth_close, pid), capture=True, check=False)
-            toks = sorted({ln.strip() for ln in ares.decode("ascii", "replace").splitlines()
-                           if re.fullmatch(r"[0-9A-Za-z]{16,128}", ln.strip())})
-            if len(toks) == 1:
-                auth_mem = toks[0]
-            break
-    ssh(host, "rm -f /tmp/vgetkey", check=False)
+    key, auth_mem, how = "", "", "label"
+    step("copying the reader to the monitor (/tmp, removed afterwards)")
+    try:
+        upload(host, vg, "/tmp/vgetkey", "755")
+
+        step("reading the stream key and auth token from mainapp's memory")
+        for pid in pids:
+            rc, res = ssh(host, "/tmp/vgetkey -k -l %s %s" % (a.label, pid), capture=True, check=False, timeout=180)
+            good = sorted({ln.strip() for ln in res.decode("ascii", "replace").splitlines() if valid_key(ln.strip())})
+            glog("pid %s: label search rc=%s, %d value(s) next to %r" % (pid, rc, len(good), a.label))
+            if len(good) > 1:
+                die("found %d different 32-char values near the %r label; cannot choose.\n"
+                    "  Look by hand (docs/get-stream-key.md) and pass the right one with --key." % (len(good), a.label))
+            if good:
+                key = good[0]
+                _, ares = ssh(host, "/tmp/vgetkey -b '%s' '%s' %s" % (a.auth_open, a.auth_close, pid),
+                              capture=True, check=False, timeout=180)
+                toks = sorted({ln.strip() for ln in ares.decode("ascii", "replace").splitlines()
+                               if re.fullmatch(r"[0-9A-Za-z]{16,128}", ln.strip())})
+                if len(toks) == 1:
+                    auth_mem = toks[0]
+                break
+
+        if not key and not a.key:
+            key = fallback_key(a, glog, host, pids, saved_key, saved_auth or a.auth or "")
+            how = "candidate search, tested against the monitor" if key else how
+    finally:
+        try:
+            ssh(host, "rm -f /tmp/vgetkey", check=False, timeout=30)
+        except SystemExit:
+            glog("could not remove /tmp/vgetkey on the monitor (it is gone at the next reboot)")
+
     if a.key:                       # user supplied it explicitly -> trust that
-        key = a.key
+        key, how = a.key, "--key"
     if not key:
-        die("could not find the stream key next to a %r label in mainapp.\n"
-            "  See docs/get-stream-key.md to look by hand, or pass it with --key." % a.label)
+        die("could not find the stream key in mainapp (log and checks above).\n"
+            "  See docs/get-stream-key.md to look by hand, or pass it with --key.")
+    if not valid_key(key):
+        die("the stream key must be 32 letters/digits")
     masked = key[:4] + "..." + key[-4:]
-    print("stream key found (%s, 32 chars)" % masked)
+    print("stream key found (%s, 32 chars; %s)" % (masked, how))
+    glog("stream key found %s via %s" % (masked, how))
 
     # --- verify against a known-good file, if asked ---
     if a.verify:
@@ -463,7 +590,7 @@ def cmd_getkey(a):
             die("cannot read %s: %s" % (a.verify, e))
         if kj.get("stream_key") != key:
             die("VERIFY FAILED: the key from memory does NOT match %s.\n"
-                "  The label may be wrong, or that file is stale. Nothing written." % a.verify)
+                "  The label may be wrong, or that file is stale (the monitor changes its key: docs/key-rotation.md). Nothing written." % a.verify)
         print("VERIFY OK: the key from memory matches %s" % a.verify)
         if auth_mem and kj.get("auth_code"):
             print("VERIFY %s: the auth token from memory %s the one in %s"
@@ -496,8 +623,97 @@ def cmd_getkey(a):
     if not auth:
         die("no auth code found or given (use --auth, or --from an existing stream_credentials.json)")
     write_credentials(a.out, key, auth)
+    glog("wrote %s" % a.out)
     print("\nwrote %s  (stream_key %s, auth_code set)" % (a.out, masked))
     print("Copy it to Home Assistant at /config/vimar/stream_credentials.json (docs/04-home-assistant.md, 4.2).")
+
+
+def fallback_key(a, glog, host, pids, saved_key, auth):
+    """The label search found nothing. Say why (so it is never a silent failure) and try a label-free search whose
+    candidates are each tested against the monitor, so only a key that really works is accepted.
+    Nothing printed or logged here contains a key value."""
+    step("the %r label search found nothing: checking why" % a.label)
+    pid = pids[0]
+    mod = load_probe()
+    host_ip = host.split("@")[-1]
+    # 1. does the key we already have still work? (the answer that matters most)
+    if saved_key and auth and mod:
+        rc, txt = probe_key(mod, host_ip, saved_key, auth, 3.0)
+        if rc in (0, 4):
+            msg = ("the saved stream key is still ACCEPTED by the monitor: nothing has changed, the reader just does not find "
+                   "the key's place in memory. You do not need a new key (use --key or keep the file you have).")
+        elif rc == 3:
+            msg = ("the saved stream key is NOT accepted any more (no reply): the monitor changed its key (docs/key-rotation.md)")
+        else:
+            msg = "key test of the saved key inconclusive: " + txt
+        print("  " + msg)
+        glog("check saved key: " + msg)
+    else:
+        why = ("no saved stream_credentials.json found (--verify/--from/--out)" if not saved_key else
+               "no auth code available" if not auth else "this PC has no 'cryptography' module (pip install cryptography)")
+        print("  (the saved key was not tested: %s)" % why)
+        glog("saved key not tested: " + why)
+    # 2. what the monitor looks like
+    _, o = ssh(host, "echo exe=$(readlink /proc/%s/exe); echo up=$(cut -d. -f1 /proc/uptime); "
+                     "[ -x /mntfs/vimarbridge/keyguard.sh ] && /mntfs/vimarbridge/keyguard.sh status || "
+                     "echo \"synctime=$(sed -n 's/^SyncTime=//p' /mntfs/wifi/npc_nts_client_config.ini | tr -d '\\r') now=$(date +%%s)\"" % pid,
+               capture=True, check=False, timeout=30)
+    for ln in o.decode("ascii", "replace").splitlines():
+        glog("monitor: " + ln.strip())
+    print("  monitor state is in the log (%s)" % "exe, uptime, SyncTime, key-guard state")
+    # 3. label-free candidates, each tested against the monitor
+    if not (auth and mod):
+        print("  (no candidate search: it needs the auth code and 'cryptography' on this PC; pass --from <your stream_credentials.json>)")
+        glog("no candidate search (auth/cryptography missing)")
+        return ""
+    rc, res = ssh(host, "/tmp/vgetkey -K %s" % pid, capture=True, check=False, timeout=240)
+    cands = []
+    for ln in res.decode("ascii", "replace").splitlines():
+        parts = ln.split()
+        if len(parts) == 2 and parts[0] in ("near", "far") and valid_key(parts[1]):
+            cands.append(parts[1])
+    glog("candidate search (-K) rc=%s: %d candidate(s)" % (rc, len(cands)))
+    if not cands:
+        print("  the candidate search found no 32-character values%s" % (" (this reader is too old: rebuild dist/vgetkey)" if rc == 2 else ""))
+        return ""
+    print("  testing %d candidate(s) against the monitor (each wrong one is simply ignored by it) ..." % len(cands))
+    for i, c in enumerate(cands[:80]):
+        rc, _ = probe_key(mod, host_ip, c, auth, 2.0)
+        if rc in (0, 4):
+            glog("candidate %d accepted by the monitor" % (i + 1))
+            return c
+    glog("no candidate was accepted (%d tested)" % min(len(cands), 80))
+    print("  none of the %d candidates was accepted by the monitor" % min(len(cands), 80))
+    return ""
+
+
+# ------------------------------------------------------------------------------------- keyguard
+def cmd_keyguard(a):
+    """Check that the saved stream key works NOW, then save the monitor's key state as the one the key guard restores."""
+    host = a.monitor
+    key, auth = read_credentials(a.creds)
+    if not key:
+        die("%s not found or has no stream_key/auth_code.\n  Give the file Home Assistant uses with --creds." % a.creds)
+    step("does the monitor accept the key in %s?" % a.creds)
+    mod = load_probe()
+    if mod is None:
+        die("this PC needs the Python module 'cryptography' for the key test (pip install cryptography),\n"
+            "  or run with --force to save the monitor's current state without the test.") if not a.force else \
+            print("(no key test: --force)")
+    else:
+        rc, txt = probe_key(mod, host, key, auth, 4.0)
+        print("  " + txt)
+        if rc not in (0, 4) and not a.force:
+            die("the monitor does not accept this key now, so its current state is NOT saved as the good one.\n"
+                "  If the monitor changed its key, restore the old state first (docs/key-rotation.md, manual recovery).\n"
+                "  Only if you are sure the key is right: --force.")
+    step("saving the key state on the monitor")
+    rc, _ = ssh(host, "[ -x %s/keyguard.sh ]" % REMOTE, check=False, timeout=30)
+    if rc != 0:
+        die("keyguard.sh is not on the monitor: run   python3 tools/vimar.py install %s   first." % host)
+    ssh(host, "%s/keyguard.sh snapshot && %s/keyguard.sh status" % (REMOTE, REMOTE), timeout=60)
+    print("\nDone. From now on every mainapp start on the monitor restores this key state if the monitor changed it,\n"
+          "and keeps SyncTime in the future (docs/key-rotation.md). Repeat after you deliberately get a new key.")
 
 
 # ---------------------------------------------------------------------------------------- status
@@ -506,9 +722,11 @@ def cmd_status(a):
         "echo \"uptime: $(cut -d. -f1 /proc/uptime) s\"; echo '--- boot log (last lines)'; tail -n 25 /tmp/vb/boot.log 2>/dev/null; "
         "echo '--- running'; echo \"vimarbridge: $(pidof vimarbridge)  vimaraudio: $(pidof vimaraudio)  mainapp: $(pidof mainapp)\"; "
         "echo \"mainapp program: $(ps | grep -v -e grep -e interDebug | grep -o '/[^ ]*/mainapp' | head -n 1)\"; "
-        "echo '--- switches'; ls %s | grep -E '^disable' || echo 'none (everything enabled)'" % REMOTE)
+        "echo '--- switches'; ls %s | grep -E '^disable' || echo 'none (everything enabled)'; "
+        "echo '--- key guard'; [ -x %s/keyguard.sh ] && %s/keyguard.sh status || echo 'not installed (python3 tools/vimar.py install)'" % (REMOTE, REMOTE, REMOTE))
     print("\nGood: 'OK: mainapp behind the bridge', 'vimaraudio started', three process numbers,\n"
-          "      and (with Lua patch / key lock) 'Lua patch applied' and mainapp program = %s/app/mainapp" % REMOTE)
+          "      and (with Lua patch / key lock) 'Lua patch applied' and mainapp program = %s/app/mainapp\n"
+          "      key guard: saved=yes match=yes and synctime well in the future (docs/key-rotation.md)" % REMOTE)
 
 
 def main():
@@ -550,8 +768,15 @@ def main():
     s.add_argument("--key", help="use this stream key instead of reading it from the monitor")
     s.add_argument("--auth-open", default="app_token[", help="marker before the auth token in memory")
     s.add_argument("--auth-close", default="]", help="marker after the auth token in memory")
+    s.add_argument("--log", help="log file (default: work/getkey.log; it holds no key or auth code)")
     s.add_argument("--dist", default=str(TOP / "dist"), help="folder with vgetkey (default: dist)")
     s.set_defaults(fn=cmd_getkey)
+
+    s = sub.add_parser("keyguard", help="test the saved stream key, then save the monitor's key state for the key guard")
+    s.add_argument("monitor", help="the monitor's address on your home network")
+    s.add_argument("--creds", default="stream_credentials.json", help="the stream_credentials.json Home Assistant uses (default: %(default)s)")
+    s.add_argument("--force", action="store_true", help="save the state even if the key test fails or cannot run")
+    s.set_defaults(fn=cmd_keyguard)
 
     s = sub.add_parser("status", help="show what is running on the monitor")
     s.add_argument("monitor")

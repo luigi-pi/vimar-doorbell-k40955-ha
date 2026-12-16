@@ -359,6 +359,7 @@ makes the failure visible.
 |---|---|
 | No ring event, gate button does nothing | `vimar.py status` ([3.4](03-on-device.md#34-check)); MQTT user/password in `bridge.conf`; the broker's certificate changed → [Changing something later](03-on-device.md#changing-something-later) |
 | No video, log says *wrong key* | fetch the stream key again (4.2); is the key lock active (3.4)? |
+| No video, relay log `NO REPLY to the live open` / `never reached play` | the monitor changed its stream key (SyncTime): [key-rotation.md](key-rotation.md); test with `quii_lan.py … --probe 5` |
 | Video works, no door audio / no talk‑back | `vimaraudio started` in the status (3.4); HTTPS internal URL and Autoplay (4.7) |
 | The indoor monitor says *device occupied* | a phone or dashboard is showing the video; close it (see the note in 4.6) |
 | The video spins forever on mobile data, works on Wi-Fi | the phone's mobile network cannot be reached for the media (symmetric NAT): see [4.9](#49-away-from-home-remote-access) |

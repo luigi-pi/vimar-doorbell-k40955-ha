@@ -16,18 +16,18 @@ D=/mntfs/vimarbridge
 case "$1" in
 install)
     dir=${2:?dir}; ip=${3:?ha_ip}
-    for f in vimarbridge vimaraudio vimarlog boot.sh; do [ -f "$dir/$f" ] || { echo "missing $dir/$f"; exit 1; }; done
+    for f in vimarbridge vimaraudio vimarlog boot.sh keyguard.sh; do [ -f "$dir/$f" ] || { echo "missing $dir/$f"; exit 1; }; done
     ssh $H "[ -d $D ] && [ -f $D/bridge.conf ] && [ -f $D/broker.pem ]" || { echo "$D incomplete (bridge.conf/broker.pem) - stop"; exit 1; }
-    for f in vimarbridge vimaraudio vimarlog boot.sh; do
+    for f in vimarbridge vimaraudio vimarlog boot.sh keyguard.sh; do
         ssh $H "cat > $D/$f.new && chmod 755 $D/$f.new" < "$dir/$f" || exit 1
     done
     ssh $H "cd $D
-        for f in vimarbridge boot.sh vimaraudio vimarlog media.conf; do [ -e \$f ] && cp -p \$f \$f.prev; done
-        mv vimarbridge.new vimarbridge && mv boot.sh.new boot.sh && mv vimaraudio.new vimaraudio && mv vimarlog.new vimarlog
+        for f in vimarbridge boot.sh keyguard.sh vimaraudio vimarlog media.conf; do [ -e \$f ] && cp -p \$f \$f.prev; done
+        mv vimarbridge.new vimarbridge && mv boot.sh.new boot.sh && mv vimaraudio.new vimaraudio && mv vimarlog.new vimarlog && mv keyguard.sh.new keyguard.sh
         printf 'ha_ip=$ip\n' > media.conf && chmod 644 media.conf
         rm -f disable disable-audio
         sync
-        echo '--- installed:'; sha256sum vimarbridge vimaraudio vimarlog boot.sh | cut -c1-8,65-; cat media.conf
+        echo '--- installed:'; sha256sum vimarbridge vimaraudio vimarlog boot.sh keyguard.sh | cut -c1-8,65-; cat media.conf
         echo '--- backups:'; ls -l *.prev 2>/dev/null
         echo '--- boot hook:'; grep vimarbridge /mntfs/dropbear/start.sh"
     echo "Now reboot the monitor (power cycle or: ssh $H reboot), wait ~4 min, then: $0 verify"
@@ -41,10 +41,11 @@ verify)
 rollback)
     ssh $H "cd $D
         for f in vimarbridge boot.sh; do [ -e \$f.prev ] && cp -p \$f.prev \$f; done
+        if [ -e keyguard.sh.prev ]; then cp -p keyguard.sh.prev keyguard.sh; else rm -f keyguard.sh; fi
         if [ -e vimaraudio.prev ]; then cp -p vimaraudio.prev vimaraudio; else rm -f vimaraudio; fi
         if [ -e vimarlog.prev ]; then cp -p vimarlog.prev vimarlog; else rm -f vimarlog; fi
         if [ -e media.conf.prev ]; then cp -p media.conf.prev media.conf; else rm -f media.conf; fi
-        sync; sha256sum vimarbridge vimaraudio vimarlog boot.sh | cut -c1-8,65-; ls -l"
+        sync; sha256sum vimarbridge vimaraudio vimarlog boot.sh keyguard.sh | cut -c1-8,65-; ls -l"
     echo "Rolled back; reboot the monitor to apply."
     ;;
 app)
