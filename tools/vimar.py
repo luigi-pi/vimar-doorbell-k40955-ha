@@ -440,6 +440,24 @@ def load_probe():
     return mod
 
 
+def real_address(host):
+    """The address to connect to. 'host' may be an ssh alias from ~/.ssh/config (Host vimar): ask ssh what it resolves to."""
+    name = host.split("@")[-1]
+    try:
+        ipaddress.ip_address(name)
+        return name
+    except ValueError:
+        pass
+    try:
+        r = subprocess.run(["ssh", "-G", name], capture_output=True, text=True, timeout=10)
+        for ln in r.stdout.splitlines():
+            if ln.startswith("hostname "):
+                return ln.split(None, 1)[1].strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return name
+
+
 def probe_key(mod, host, key, auth, seconds=3.0):
     """Ask the monitor if it accepts this stream key. Returns (exit code, text). 0 = accepted, 3 = no reply (wrong/rotated key)."""
     import contextlib, io, json
@@ -450,7 +468,7 @@ def probe_key(mod, host, key, auth, seconds=3.0):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             try:
-                rc = mod.probe(host.split("@")[-1], tmp, 1, 1, seconds)
+                rc = mod.probe(real_address(host), tmp, 1, 1, seconds)
             except Exception as e:           # never let a probe problem look like "key wrong"
                 print("PROBE error: %s: %s" % (type(e).__name__, e))
                 rc = 1
@@ -635,7 +653,7 @@ def fallback_key(a, glog, host, pids, saved_key, auth):
     step("the %r label search found nothing: checking why" % a.label)
     pid = pids[0]
     mod = load_probe()
-    host_ip = host.split("@")[-1]
+    host_ip = host
     # 1. does the key we already have still work? (the answer that matters most)
     if saved_key and auth and mod:
         rc, txt = probe_key(mod, host_ip, saved_key, auth, 3.0)
@@ -703,10 +721,13 @@ def cmd_keyguard(a):
     else:
         rc, txt = probe_key(mod, host, key, auth, 4.0)
         print("  " + txt)
-        if rc not in (0, 4) and not a.force:
+        if rc == 3 and not a.force:
             die("the monitor does not accept this key now, so its current state is NOT saved as the good one.\n"
                 "  If the monitor changed its key, restore the old state first (docs/key-rotation.md, manual recovery).\n"
                 "  Only if you are sure the key is right: --force.")
+        if rc not in (0, 3, 4) and not a.force:
+            die("the key test could not be completed (see the line above): the monitor was not asked, so nothing is saved.\n"
+                "  Check the address / that the monitor is on, then run it again.")
     step("saving the key state on the monitor")
     rc, _ = ssh(host, "[ -x %s/keyguard.sh ]" % REMOTE, check=False, timeout=30)
     if rc != 0:
