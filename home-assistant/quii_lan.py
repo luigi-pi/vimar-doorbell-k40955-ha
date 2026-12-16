@@ -330,15 +330,25 @@ def probe(host, cred_path, channel, stream, seconds):
                 h = aes(recv_exact(sock, 32), key, True)
             except socket.timeout:
                 break
-            if h[0] in PLAY_REPLY_TYPES:
+            ptype = h[0]
+            cmd_size = int.from_bytes(h[9:11], "little")
+            is_media = ptype in MEDIA_TYPES
+            size = int.from_bytes(h[11:15], "little") if is_media else cmd_size
+            if not 0 < size <= MAX_PAYLOAD:
+                print(f"PROBE bad packet length {size} (type {ptype:#x}): the monitor answered, but not with this key")
+                return 3
+            sock.settimeout(max(0.2, seconds - (time.monotonic() - t0)))
+            recv_exact(sock, size)                              # always consume the payload, or the next header is garbage
+            if is_media:                                        # video already flowing: the key is good
+                print(f"PROBE OK: media received after {time.monotonic() - t0:.1f} s, the stream key is good")
+                return 0
+            if ptype in PLAY_REPLY_TYPES:
                 if h[11] != 0:
                     print(f"PROBE play rejected (status {h[11]}): the key works, the monitor refused the request")
                     return 4
                 print(f"PROBE OK: play accepted after {time.monotonic() - t0:.1f} s, the stream key is good")
                 return 0
-            if not 0 < int.from_bytes(h[9:11], "little") <= MAX_PAYLOAD:
-                continue
-            # other packets (media of a still-open earlier session, keepalives): not the answer, ignore
+            # any other command (hang-up notice, keepalive answer, ...): not the answer, keep waiting
         print(f"PROBE NO REPLY within {seconds:.0f} s: {KEY_HINT}")
         return 3
     except (OSError, ConnectionError) as e:

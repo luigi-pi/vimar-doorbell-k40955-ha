@@ -729,7 +729,7 @@ def cmd_keyguard(a):
             die("the key test could not be completed (see the line above): the monitor was not asked, so nothing is saved.\n"
                 "  Check the address / that the monitor is on, then run it again.")
     step("saving the key state on the monitor")
-    rc, _ = ssh(host, "[ -x %s/keyguard.sh ]" % REMOTE, check=False, timeout=30)
+    rc, _ = ssh(host, "[ -x %s/keyguard.sh ]" % REMOTE, check=False, timeout=90)
     if rc != 0:
         die("keyguard.sh is not on the monitor: run   python3 tools/vimar.py install %s   first." % host)
     ssh(host, "%s/keyguard.sh snapshot && %s/keyguard.sh status" % (REMOTE, REMOTE), timeout=60)
