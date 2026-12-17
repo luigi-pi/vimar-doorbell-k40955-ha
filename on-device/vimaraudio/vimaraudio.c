@@ -65,6 +65,16 @@
 #define DEFAULT_PORT          8554
 #define SEND_TIMEOUT_MS       300
 
+/* [T58] AO start-up. Right after AO_ENABLE the driver may still hand out slot headers with seq 0 (docs/04, open
+   point: first slot read 14 ms after the enable, seq=0). That is retried for AO_PRIME_MS on the normal 10 ms loop
+   passes (nothing blocks). If it stays 0 the engine is disabled and enabled again after AO_RETRY_MS, at most
+   AO_MAX_TRIES times per call. A slot that cannot be had while talking is dropped; AO_ERR_LIMIT failures in a row
+   (about 0.5 s of 20 ms slots) count as a lost engine and take the same retry path. */
+#define AO_PRIME_MS           500
+#define AO_RETRY_MS           1000
+#define AO_MAX_TRIES          5
+#define AO_ERR_LIMIT          25
+
 static volatile sig_atomic_t quitting;
 
 static void on_signal(int sig)
@@ -110,7 +120,7 @@ static void audio_log(const char *level, const char *fmt, ...)
 static long rtp_last_ms;        /* T32: mono time of the last idle-silence packet, 0 = none pending */
 
 /* [T30 addition] diagnostics: counters printed every 2 s while the devices are open */
-static unsigned long st_ai, st_ao_slots, st_bc_bytes, st_ch[4], st_ch_other, st_ssrc_drop;
+static unsigned long st_ai, st_ao_slots, st_ao_err, st_bc_bytes, st_ch[4], st_ch_other, st_ssrc_drop;
 
 /* [T34 addition] one talker per call: go2rtc forwards talk-back from every viewer into the one backchannel.
    Two open microphones (phone + desktop card) gave mixed audio at double rate and a growing delay.
@@ -118,12 +128,14 @@ static unsigned long st_ai, st_ao_slots, st_bc_bytes, st_ch[4], st_ch_other, st_
    others are ignored until the AO session ends (End remote / Hang up / limit). WebRTC cards send silence
    continuously, so arrival order alone would pick a silent card. To switch device: end the call, answer again. */
 #define BC_VOICE_PEAK 600           /* decoded PCM peak counted as speech */
-/* [T41] the locked source is released when it has sent nothing for BC_GONE_MS while another source sends: a go2rtc
-   reconnect (live view re-opened by Answer) gives the same phone a new SSRC, and the old lock dropped all its talk-back */
+/* [T41, T58] the lock moves to another source that is speaking when the locked one has not SPOKEN for BC_GONE_MS.
+   T41 released only after BC_GONE_MS without any packet, but a WebRTC card sends silence all the time, so a desktop
+   card that had once crossed BC_VOICE_PEAK kept the lock and the phone was ignored for the whole call. A go2rtc
+   reconnect (live view re-opened by Answer) gives the same phone a new SSRC and is covered the same way. */
 #define BC_GONE_MS 2000
 static uint32_t bc_ssrc;
 static int bc_locked;
-static long bc_last_ms;             /* last packet from the locked source */
+static long bc_voice_ms;            /* last speech from the locked source */
 static int st_peak_in;
 static int st_peak_door;   /* T41: loudest door (AI) sample per stats period, to tell door audio from silence */
 
@@ -206,7 +218,12 @@ struct audio_hw {
     int ai_started;
     int ao_started;
     int ao_ready;
-    int ao_fault;
+    int ao_primed;          /* [T58] first slot obtained and primed: talk-back may write */
+    int ao_fault;           /* permanent for this call: unsupported geometry/header, or AO_MAX_TRIES used up */
+    int ao_tries;           /* failed start-ups this call */
+    unsigned ao_errs;       /* slot failures in a row */
+    long ao_prime_until;    /* give up waiting for seq != 0 at this time */
+    long ao_retry_at;       /* earliest next AO_ENABLE */
 };
 
 static struct audio_hw hw = {
@@ -219,6 +236,8 @@ static struct audio_hw hw = {
 static void ao_disable_owned(void)
 {
     bc_locked = 0;
+    hw.ao_primed = 0;
+    hw.ao_errs = 0;
     if (hw.ao >= 0 && hw.ao_started) {
         if (ioctl(hw.ao, AO_DISABLE) < 0)
             audio_log("WARNING", "AO_DISABLE: %s\n", strerror(errno));
@@ -450,6 +469,7 @@ static int ao_hdr_ok(const unsigned char hdr[64])
     return bits == hw.aoattr[1] && mode == hw.aoattr[2];
 }
 
+/* Returns 0 = written, 1 = slot not ready (seq 0, may pass), -1 = header or geometry not supported. */
 static int ao_write_slot(const unsigned char hdr[64], const int16_t *input,
                          size_t input_samples)
 {
@@ -458,12 +478,14 @@ static int ao_write_slot(const unsigned char hdr[64], const int16_t *input,
     int16_t *dst;
 
     memcpy(&seq, hdr + 0x18, sizeof seq);
-    if (seq == 0U || !ao_hdr_ok(hdr)) {
+    if (seq == 0U)
+        return 1;
+    if (!ao_hdr_ok(hdr)) {
         uint32_t bits = 0, mode = 0;
         memcpy(&bits, hdr, sizeof bits);
         memcpy(&mode, hdr + 4, sizeof mode);
         audio_log("WARNING",
-                  "AO slot header unexpected: seq=%u bits=%u mode=%u (attr bits=%u mode=%u); disabling talkback\n",
+                  "AO slot header unexpected: seq=%u bits=%u mode=%u (attr bits=%u mode=%u)\n",
                   seq, bits, mode, hw.aoattr[1], hw.aoattr[2]);
         return -1;
     }
@@ -506,41 +528,80 @@ static void ao_disable_fault(const char *why)
     ao_disable_owned();
 }
 
+/* [T58] A start-up that may still work: disable what this process enabled and enable again after AO_RETRY_MS.
+   Latches for the rest of the call after AO_MAX_TRIES, or when the engine cannot be disabled cleanly. */
+static void ao_retry(const char *why)
+{
+    ao_disable_owned();
+    if (hw.ao_started || ++hw.ao_tries >= AO_MAX_TRIES) {
+        ao_disable_fault(why);
+        return;
+    }
+    hw.ao_retry_at = mono_ms() + AO_RETRY_MS;
+    audio_log("WARNING", "AO talkback: %s; enabling again in %d ms (try %d/%d)\n",
+              why, AO_RETRY_MS, hw.ao_tries, AO_MAX_TRIES);
+}
+
+/* AO_ENABLE, then the first slot, primed with silence (validates header and mapping before real audio).
+   [T58] Called on every loop pass until it returns 0; the first slot is polled until its seq is not 0. */
 static int ao_enable_and_prime(void)
 {
     unsigned char hdr[64];
     static const int16_t silence[MAX_INPUT_SAMPLES] = {0};
+    uint32_t seq = 0, kva = 0;
+    long now = mono_ms();
+    int r;
 
-    if (!hw.ao_ready || hw.ao < 0 || hw.ao_fault || hw.ao_started)
-        return hw.ao_started ? 0 : -1;
+    if (!hw.ao_ready || hw.ao < 0 || hw.ao_fault || hw.ao_primed)
+        return hw.ao_primed ? 0 : -1;
 
-    if (ioctl(hw.ao, AO_ENABLE) < 0) {
-        ao_disable_fault(strerror(errno));
-        return -1;
-    }
-    hw.ao_started = 1;
-
-    /* Obtain one slot before the first microphone packet and prime it with silence (validates the
-       slot header and the mapping before real audio). */
-    if (ao_get_slot(hdr, 1) < 0) {
-        ao_disable_fault(strerror(errno));
-        return -1;
-    }
-    if (ao_map_resize(hw.ao_slot_len) < 0) {      /* [T30 fix] length from AO_GET_ATTR, see ao_hdr_ok */
-        ao_disable_fault("AO geometry not supported (needs 8 or 16 kHz stereo slots)");
-        return -1;
-    }
-    if (ao_write_slot(hdr, silence, hw.ao_input_samples) < 0) {
-        ao_disable_fault("cannot prime first AO slot");
-        return -1;
+    if (!hw.ao_started) {
+        if (now < hw.ao_retry_at)
+            return -1;
+        if (ioctl(hw.ao, AO_ENABLE) < 0) {
+            ao_retry(strerror(errno));
+            return -1;
+        }
+        hw.ao_started = 1;
+        hw.ao_prime_until = now + AO_PRIME_MS;
     }
 
+    r = ao_get_slot(hdr, 1);
+    if (r < 0 && errno != EAGAIN && errno != EINTR) {
+        ao_retry(strerror(errno));
+        return -1;
+    }
+    if (r == 0) {
+        memcpy(&seq, hdr + 0x18, sizeof seq);
+        memcpy(&kva, hdr + 0x0c, sizeof kva);
+    }
+    if (seq == 0U) {            /* not ready yet */
+        audio_log("DEBUG", "AO first slot not ready: ioctl=%d seq=0 kva=%08x\n", r, (unsigned)kva);
+        if (now > hw.ao_prime_until)
+            ao_retry("first AO slot stays at seq 0");
+        return -1;
+    }
+    if (!ao_hdr_ok(hdr) ||
+        ao_map_resize(hw.ao_slot_len) < 0 ||   /* [T30 fix] length from AO_GET_ATTR, see ao_hdr_ok */
+        ao_write_slot(hdr, silence, hw.ao_input_samples) != 0) {
+        ao_disable_fault("AO slot header or geometry not supported (needs 8 or 16 kHz stereo slots)");
+        return -1;
+    }
+
+    hw.ao_primed = 1;
     audio_log("INFO",
-              "AO talkback active: %u Hz, slot=%lu bytes/%lu output frames, input=%lu PCMA samples\n",
+              "AO talkback active %ld ms after AO_ENABLE (try %d): %u Hz, slot=%lu bytes/%lu output frames, input=%lu PCMA samples\n",
+              now - (hw.ao_prime_until - AO_PRIME_MS), hw.ao_tries + 1,
               hw.aoattr[0], (unsigned long)hw.ao_slot_len,
               (unsigned long)hw.ao_frames_per_slot,
               (unsigned long)hw.ao_input_samples);
     return 0;
+}
+
+/* Writes may start only after the first slot was primed. */
+static int ao_active(void)
+{
+    return hw.ao_started && hw.ao_primed && !hw.ao_fault;
 }
 
 static int state_is_on(const char *path)
@@ -791,28 +852,39 @@ static int send_idle_silence(int fd, unsigned char channel,
     return 0;
 }
 
+/* 0 = written, 1 = no usable slot right now (ioctl failed or seq 0), -1 = header or geometry not supported */
 static int ao_write_frame(const int16_t *input, size_t input_samples)
 {
     unsigned char hdr[64];
+    int r;
 
-    if (!hw.ao_started || hw.ao_fault || hw.aomap == MAP_FAILED)
-        return -1;
     if (ao_get_slot(hdr, 1) < 0)
-        return -1;
-    if (ao_write_slot(hdr, input, input_samples) < 0)
-        return -1;
-    st_ao_slots++;
-    return 0;
+        return 1;
+    r = ao_write_slot(hdr, input, input_samples);
+    if (r == 0)
+        st_ao_slots++;
+    return r;
 }
 
 static void drain_ao_input(int16_t input[MAX_INPUT_SAMPLES], size_t *used)
 {
-    while (hw.ao_started && !hw.ao_fault &&
-           hw.ao_input_samples != 0U && *used >= hw.ao_input_samples) {
-        if (ao_write_frame(input, hw.ao_input_samples) < 0) {
-            ao_disable_fault("AO_GET_SLOT or slot write failed");
+    while (ao_active() && hw.ao_input_samples != 0U && *used >= hw.ao_input_samples) {
+        int r = ao_write_frame(input, hw.ao_input_samples);
+
+        if (r < 0) {
+            ao_disable_fault("AO slot header or geometry changed");
             *used = 0;
             return;
+        }
+        if (r == 0) {
+            hw.ao_errs = 0;
+        } else {                /* [T58] a chunk without a slot is dropped, not queued: no growing delay */
+            st_ao_err++;
+            if (++hw.ao_errs >= AO_ERR_LIMIT) {
+                ao_retry("no AO slots");
+                *used = 0;
+                return;
+            }
         }
         *used -= hw.ao_input_samples;
         if (*used != 0U)
@@ -827,45 +899,16 @@ static void receive_backchannel(unsigned char channel,
                                 int16_t input[MAX_INPUT_SAMPLES], size_t *used)
 {
     size_t off, end;
+    uint32_t ssrc;
+    long now;
+    int peak = 0, speaking;
 
     if (channel < 4) st_ch[channel]++; else st_ch_other++;
-    if (channel != expected_channel || !hw.ao_started || hw.ao_fault)
+    if (channel != expected_channel || !ao_active())
         return;
     if (len < 12U || (pkt[0] >> 6) != 2U ||
         (pkt[1] & 0x7fU) != RTP_PCMA_PT)
         return;
-    {   /* one talker per call: the first source that speaks (see bc_ssrc) */
-        uint32_t ssrc = ((uint32_t)pkt[8] << 24) | ((uint32_t)pkt[9] << 16) |
-                        ((uint32_t)pkt[10] << 8) | (uint32_t)pkt[11];
-        if (bc_locked && ssrc != bc_ssrc && mono_ms() - bc_last_ms > BC_GONE_MS) {
-            long now = mono_ms();
-            audio_log("DEBUG", "[%ld.%03ld] talk-back source %08x sent nothing for %d ms: released\n",
-                    now / 1000, now % 1000, (unsigned)bc_ssrc, BC_GONE_MS);
-            bc_locked = 0;
-        }
-        if (!bc_locked) {
-            int peak = 0;
-            size_t hdr = 12U + (size_t)(pkt[0] & 0x0fU) * 4U;
-            for (size_t i = hdr; i < len; i++) {
-                int v = alaw_decode(pkt[i]);
-                if (v < 0) v = -v;
-                if (v > peak) peak = v;
-            }
-            if (peak < BC_VOICE_PEAK)
-                return;                            /* nobody has spoken yet: nothing to play */
-            long now = mono_ms();
-            bc_ssrc = ssrc;
-            bc_locked = 1;
-            *used = 0;
-            audio_log("DEBUG", "[%ld.%03ld] talk-back source %08x (first speaker, kept while it sends)\n",
-                    now / 1000, now % 1000, (unsigned)ssrc);
-        }
-        if (ssrc != bc_ssrc) {
-            st_ssrc_drop++;
-            return;
-        }
-        bc_last_ms = mono_ms();
-    }
 
     off = 12U + (size_t)(pkt[0] & 0x0fU) * 4U;
     if (off > len)
@@ -884,6 +927,37 @@ static void receive_backchannel(unsigned char channel,
             return;
         end -= padding;
     }
+
+    /* one talker per call: the first source that speaks keeps it until another one speaks while it is quiet */
+    for (size_t i = off; i < end; i++) {
+        int v = alaw_decode(pkt[i]);
+        if (v < 0) v = -v;
+        if (v > peak) peak = v;
+    }
+    speaking = peak >= BC_VOICE_PEAK;
+    ssrc = ((uint32_t)pkt[8] << 24) | ((uint32_t)pkt[9] << 16) |
+           ((uint32_t)pkt[10] << 8) | (uint32_t)pkt[11];
+    now = mono_ms();
+    if (bc_locked && ssrc != bc_ssrc && speaking && now - bc_voice_ms > BC_GONE_MS) {
+        audio_log("DEBUG", "[%ld.%03ld] talk-back source %08x has not spoken for %d ms: released\n",
+                now / 1000, now % 1000, (unsigned)bc_ssrc, BC_GONE_MS);
+        bc_locked = 0;
+    }
+    if (!bc_locked) {
+        if (!speaking)
+            return;                                /* nobody has spoken yet: nothing to play */
+        bc_ssrc = ssrc;
+        bc_locked = 1;
+        *used = 0;
+        audio_log("DEBUG", "[%ld.%03ld] talk-back source %08x (first speaker, kept while it speaks)\n",
+                now / 1000, now % 1000, (unsigned)ssrc);
+    }
+    if (ssrc != bc_ssrc) {
+        st_ssrc_drop++;
+        return;
+    }
+    if (speaking)
+        bc_voice_ms = now;
 
     for (size_t i = off; i < end; i++) {
         if (*used >= MAX_INPUT_SAMPLES)
@@ -1092,18 +1166,18 @@ static int serve_client(int fd, const char *state_path)
 
         if (hw_on && now >= next_stats) {
             if (next_stats != 0)
-                audio_log("DEBUG", "[%ld.%03ld] stats 2s: door_frames=%lu door_peak=%d ao_slots=%lu bc_bytes=%lu bc_peak=%d "
+                audio_log("DEBUG", "[%ld.%03ld] stats 2s: door_frames=%lu door_peak=%d ao_slots=%lu ao_err=%lu bc_bytes=%lu bc_peak=%d "
                         "rx_pkts ch0=%lu ch1=%lu ch2=%lu ch3=%lu other=%lu other_talkers_dropped=%lu (talk-back expected on ch%u)\n",
-                        now / 1000, now % 1000, st_ai, st_peak_door, st_ao_slots, st_bc_bytes, st_peak_in,
+                        now / 1000, now % 1000, st_ai, st_peak_door, st_ao_slots, st_ao_err, st_bc_bytes, st_peak_in,
                         st_ch[0], st_ch[1], st_ch[2], st_ch[3], st_ch_other, st_ssrc_drop, in_ch);
-            st_ai = st_ao_slots = st_bc_bytes = st_ch_other = st_ssrc_drop = 0;
+            st_ai = st_ao_slots = st_ao_err = st_bc_bytes = st_ch_other = st_ssrc_drop = 0;
             st_ch[0] = st_ch[1] = st_ch[2] = st_ch[3] = 0; st_peak_in = 0; st_peak_door = 0;
             next_stats = now + 2000;
         } else if (!hw_on) {
             next_stats = 0;
         }
 
-        if (hw_on && setup1 && hw.ao_ready && !hw.ao_started && !hw.ao_fault)
+        if (hw_on && setup1 && hw.ao_ready && !hw.ao_primed && !hw.ao_fault)
             (void)ao_enable_and_prime();
         if (hw_on && (!setup1 || !playing) && hw.ao_started) {
             ao_disable_owned();
@@ -1157,6 +1231,7 @@ static int serve_client(int fd, const char *state_path)
                 break;
 
             size_t headlen = (size_t)(end - buf);
+            buf[have] = '\0';       /* buf is not a C string: stop strcasestr at the received bytes */
             int content = parse_content_length((const char *)buf);
             if (content < 0)
                 return -1;

@@ -318,7 +318,8 @@ Security notes (not an audit; 8555 itself has no known advisory that was found, 
 
 ### Audio from the phone to the door does not always work
 
-**Status:** open, not fixed. Listening at the door is not affected.
+**Status:** fix written (T58), **not yet tested on the monitor**. Listening at the door is not affected.
+Test steps and what to look for: see "Test of the T58 fix" below.
 
 **Symptom.** After answering from Home Assistant the door audio plays, but what you say on the phone is not
 heard at the door. The camera and ring are fine. Seen once so far (2026-11-25); whether it happens on every
@@ -346,12 +347,26 @@ number, and the helper does not retry. Not confirmed on the device.
 **Not caused by** the background-video change (the audio helper was not modified by it); the new logging only
 makes the failure visible.
 
-**To do**
-1. Find out whether it happens on every answer or intermittently (answer several times and compare the `vimar.audio` lines).
-2. If it is the race: in `ao_enable_and_prime`, read the first slot again a few times (about 10 ms apart) before
-   treating `seq == 0` as a fault, then log how many tries it took.
-3. Rebuild `dist/vimaraudio`, install it (`vimar.py install`) and reboot the monitor, then repeat the test.
-4. Check whether the fault flag is cleared for the next call, or whether talk-back stays off until the helper restarts.
+**What T58 changes in `vimaraudio.c`** (written against a simulated AO driver, `on-device/vimaraudio/test_talkback.c`):
+- After `AO_ENABLE` the first slot is polled on the normal 10 ms loop for up to 500 ms (nothing blocks); if `seq` stays 0
+  the engine is disabled and enabled again after 1 s, at most 5 tries per call. Wrong bits/mode still stops at once.
+- A talk-back chunk that finds no slot is dropped (counter `ao_err` in the stats line), not queued. 25 failures in a
+  row (about 0.5 s) count as a lost engine and take the retry path instead of switching talk-back off for the call.
+- The talk-back source lock moves to a speaking source when the locked one has not *spoken* for 2 s (before: had not
+  *sent* for 2 s, which a silent WebRTC card never satisfies).
+- The INFO line `AO talkback active N ms after AO_ENABLE (try K)` says how long the start took; every not-ready poll logs
+  `seq` and `kva` at DEBUG.
+
+**Test of the T58 fix** (on the monitor, log selector on DEBUG, `vimar.audio` logger)
+1. Rebuild `dist/vimaraudio`, run `vimar.py install <MONITOR_IP>` and reboot the monitor ([3.3](03-on-device.md)).
+2. Answer 10 calls from the phone, each time speaking for a few seconds. For each call note the `AO talkback active`
+   line (ms and try) and whether the door heard you.
+3. A fixed call shows `AO talkback active … (try 1)` and `ao_slots` > 0 with `ao_err=0` in the stats lines. `(try 2)` or
+   higher, or `first slot not ready` lines, confirm the race. Any `ao_err` > 0 means slots were missing while talking.
+4. Still no talk-back: look for `stays at seq 0` / `no AO slots` / `AO slot header unexpected` (what failed), `ch2=0`
+   (the phone's microphone never reached the helper: HTTPS or microphone permission) and `other_talkers_dropped` > 0.
+5. Repeat with a second dashboard open (a silent card must not take the talk-back).
+6. Not fixed or worse: put the previous helper back with `ssh root@<MONITOR_IP> "cd /mntfs/vimarbridge && cp -p vimaraudio.prev vimaraudio"`, then reboot.
 
 ## If something does not work
 
