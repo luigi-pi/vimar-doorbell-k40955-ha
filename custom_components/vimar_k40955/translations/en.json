@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Vimar K40955 door card",
+        "description": "Makes the dashboard card `custom:vimar-door-card` available on all dashboards. Nothing else is installed: the monitor programs, the MQTT package, the go2rtc stream and the relay script stay as described in the guide."
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "The door card is already added."
+    }
+  }
+}

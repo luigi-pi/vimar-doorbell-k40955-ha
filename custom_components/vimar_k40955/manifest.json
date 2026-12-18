@@ -1,0 +1,14 @@
+{
+  "domain": "vimar_k40955",
+  "name": "Vimar K40955 door card",
+  "codeowners": ["@luigi-pi"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http"],
+  "documentation": "https://github.com/luigi-pi/vimar-doorbell-k40955-ha",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/luigi-pi/vimar-doorbell-k40955-ha/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

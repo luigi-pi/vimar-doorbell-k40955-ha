@@ -168,6 +168,8 @@ The camera webhook is `vimar_k40955_log` and is restricted to local requests. Ke
 
 ## 4.6 The door card and view
 
+*With HACS you can skip the next two paragraphs: see [Install the door card with HACS](../README.md#install-the-door-card-with-hacs-optional).*
+
 Copy `vimar-door-card.js` to `/config/www/` (create the folder `www` if it does not exist; a new
 `www` folder needs one restart of Home Assistant).
 

@@ -105,6 +105,18 @@ the firmware are never modified, and no vendor code is distributed in this repos
                             └─ Generic Camera       : the snapshot in the notification
 ```
 
+## Install the door card with HACS (optional)
+
+HACS can install and update the dashboard card for you. It installs **only the card**: the monitor programs, the MQTT
+package, the go2rtc stream and the relay script stay as in the guide (steps 1–4).
+
+1. HACS → ⋮ → **Custom repositories** → add `https://github.com/luigi-pi/vimar-doorbell-k40955-ha`, category
+   **Integration** → **Download**, then restart Home Assistant.
+2. Settings → Devices & services → **Add integration** → *Vimar K40955 door card*.
+3. Use `type: custom:vimar-door-card` ([step 4.6](docs/04-home-assistant.md)). The card is loaded on every dashboard
+   by itself, so do not add the `/local/vimar-door-card.js` resource. If you added it before, remove it and the file in
+   `/config/www/`.
+
 ## Tested with
 
 | | |
@@ -121,6 +133,7 @@ the firmware are never modified, and no vendor code is distributed in this repos
 |---|---|
 | `docs/` | the guide (steps 1–4), [get the stream key](docs/get-stream-key.md), [building](docs/building.md), the [manual method](docs/manual-root.md) |
 | `tools/vimar.py` | PC helper for Windows / Linux: `serve`, `backup`, `install`, `getkey`, `status` |
+| `custom_components/vimar_k40955/`, `hacs.json` | optional [HACS](#install-the-door-card-with-hacs-optional) package of the dashboard card (a copy of `home-assistant/vimar-door-card.js`, kept identical by CI) |
 | `build.sh` | builds the three monitor programs into `dist/` (also run by GitHub Actions for the Releases) |
 | `on-device/ssh/` | scripts run on the monitor in step 2: temporary SSH server, make it permanent / undo |
 | `on-device/vimarbridge.c` | door‑bus (UART) ⇄ MQTT bridge: ring, gate, remote answer, call state, reboot button, CPU / memory sensors |
