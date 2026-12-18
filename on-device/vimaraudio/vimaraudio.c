@@ -65,14 +65,15 @@
 #define DEFAULT_PORT          8554
 #define SEND_TIMEOUT_MS       300
 
-/* [T58] AO start-up. Right after AO_ENABLE the driver may still hand out slot headers with seq 0 (docs/04, open
-   point: first slot read 14 ms after the enable, seq=0). That is retried for AO_PRIME_MS on the normal 10 ms loop
-   passes (nothing blocks). If it stays 0 the engine is disabled and enabled again after AO_RETRY_MS, at most
-   AO_MAX_TRIES times per call. A slot that cannot be had while talking is dropped; AO_ERR_LIMIT failures in a row
+/* [T58] AO start-up. Seen on the monitor (2026-12-18): after AO_ENABLE the first slot has seq != 0 at the first
+   poll, or it stays at seq 0 (550 ms watched, nothing changed); a new AO_ENABLE then worked at once. So the first
+   slot is polled for AO_PRIME_MS on the normal loop passes (nothing blocks); if it stays at seq 0 the engine is
+   disabled and enabled again after AO_RETRY_MS, at most AO_MAX_TRIES times per call (about 5 s), then talk-back
+   stays off for that call. A slot that cannot be had while talking is dropped; AO_ERR_LIMIT failures in a row
    (about 0.5 s of 20 ms slots) count as a lost engine and take the same retry path. */
-#define AO_PRIME_MS           500
-#define AO_RETRY_MS           1000
-#define AO_MAX_TRIES          5
+#define AO_PRIME_MS           200
+#define AO_RETRY_MS           300
+#define AO_MAX_TRIES          10
 #define AO_ERR_LIMIT          25
 
 static volatile sig_atomic_t quitting;
@@ -877,9 +878,13 @@ static void drain_ao_input(int16_t input[MAX_INPUT_SAMPLES], size_t *used)
             return;
         }
         if (r == 0) {
+            if (hw.ao_errs != 0U)
+                audio_log("DEBUG", "AO slots back after %u dropped chunks\n", hw.ao_errs);
             hw.ao_errs = 0;
         } else {                /* [T58] a chunk without a slot is dropped, not queued: no growing delay */
             st_ao_err++;
+            if (hw.ao_errs == 0U)
+                audio_log("DEBUG", "AO no slot for talk-back audio (ioctl failed or seq 0): dropping chunks\n");
             if (++hw.ao_errs >= AO_ERR_LIMIT) {
                 ao_retry("no AO slots");
                 *used = 0;

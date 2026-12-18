@@ -318,8 +318,8 @@ Security notes (not an audit; 8555 itself has no known advisory that was found, 
 
 ### Audio from the phone to the door does not always work
 
-**Status:** fix written (T58), **not yet tested on the monitor**. Listening at the door is not affected.
-Test steps and what to look for: see "Test of the T58 fix" below.
+**Status:** fix in (T58), tested on the monitor in two calls on 2026-12-18: talk-back worked both times. Listening at the
+door is not affected. Still open: a short gap of dropped talk-back chunks at the start of speech seen once (below).
 
 **Symptom.** After answering from Home Assistant the door audio plays, but what you say on the phone is not
 heard at the door. The camera and ring are fine. Seen once so far (2026-11-25); whether it happens on every
@@ -341,28 +341,40 @@ stats 2s: door_frames=50 ... ao_slots=0 bc_bytes=0 ... rx_pkts ch2=16 (talk-back
   Bits and mode of the slot match the attributes, so the slot format is right.
 - The slot was requested about 14 ms after `AO_ENABLE` (`AI active` line to the warning).
 
-**Likely cause (unverified).** A race: the first output slot is read before the driver has set its sequence
-number, and the helper does not retry. Not confirmed on the device.
+**Cause (confirmed 2026-12-18).** Right after `AO_ENABLE` the first output slot sometimes keeps `seq == 0`, and the
+helper did not retry. In a logged call it stayed at 0 for 550 ms (15 polls); after a disable and a new `AO_ENABLE` the
+first poll had a valid slot. In another call the first `AO_ENABLE` worked at the first poll. So waiting longer does
+not help, a new `AO_ENABLE` does. Why the first one fails is not known.
 
 **Not caused by** the background-video change (the audio helper was not modified by it); the new logging only
 makes the failure visible.
 
 **What T58 changes in `vimaraudio.c`** (written against a simulated AO driver, `on-device/vimaraudio/test_talkback.c`):
-- After `AO_ENABLE` the first slot is polled on the normal 10 ms loop for up to 500 ms (nothing blocks); if `seq` stays 0
-  the engine is disabled and enabled again after 1 s, at most 5 tries per call. Wrong bits/mode still stops at once.
+- After `AO_ENABLE` the first slot is polled on the normal loop passes for up to 200 ms (nothing blocks); if `seq` stays 0
+  the engine is disabled and enabled again after 300 ms, at most 10 tries per call (about 5 s). Wrong bits/mode still
+  stops at once. (First version: 500 ms / 1 s / 5 tries; in the logged call that made talk-back usable 1.6 s after the
+  audio opened.)
 - A talk-back chunk that finds no slot is dropped (counter `ao_err` in the stats line), not queued. 25 failures in a
   row (about 0.5 s) count as a lost engine and take the retry path instead of switching talk-back off for the call.
 - The talk-back source lock moves to a speaking source when the locked one has not *spoken* for 2 s (before: had not
   *sent* for 2 s, which a silent WebRTC card never satisfies).
 - The INFO line `AO talkback active N ms after AO_ENABLE (try K)` says how long the start took; every not-ready poll logs
-  `seq` and `kva` at DEBUG.
+  `seq` and `kva` at DEBUG. A run of dropped chunks logs `AO no slot for talk-back audio` at its start and
+  `AO slots back after N dropped chunks` at its end (N x 20 ms of speech lost).
+
+**Seen once, not explained.** In the call whose first `AO_ENABLE` failed, the first speech came about 1 s after talk-back
+became active and the first 2 s stats window showed `ao_err=17` (about 0.34 s of speech dropped, then none). In the call
+whose first try worked and where speech started 50 ms later, the first window was clean (96 of 96 chunks written).
+It is not known whether the failed first try or the 1 s without any write caused it. The two new log lines show it.
 
 **Test of the T58 fix** (on the monitor, log selector on DEBUG, `vimar.audio` logger)
 1. Rebuild `dist/vimaraudio`, run `vimar.py install <MONITOR_IP>` and reboot the monitor ([3.3](03-on-device.md)).
 2. Answer 10 calls from the phone, each time speaking for a few seconds. For each call note the `AO talkback active`
    line (ms and try) and whether the door heard you.
-3. A fixed call shows `AO talkback active … (try 1)` and `ao_slots` > 0 with `ao_err=0` in the stats lines. `(try 2)` or
-   higher, or `first slot not ready` lines, confirm the race. Any `ao_err` > 0 means slots were missing while talking.
+3. A good call shows `AO talkback active … (try N)` and `ao_slots` > 0 with `ao_err=0` in the stats lines. `(try 2)` or
+   higher, or `first slot not ready` lines, are the start-up failure being recovered. `ao_err` > 0 in the first stats
+   window after the `first speaker` line means the start of the sentence was cut; the two `AO no slot` / `AO slots back`
+   lines give the length. Speak after 1 to 2 s, as in a normal call, not at the very moment of pressing Answer.
 4. Still no talk-back: look for `stays at seq 0` / `no AO slots` / `AO slot header unexpected` (what failed), `ch2=0`
    (the phone's microphone never reached the helper: HTTPS or microphone permission) and `other_talkers_dropped` > 0.
 5. Repeat with a second dashboard open (a silent card must not take the talk-back).
