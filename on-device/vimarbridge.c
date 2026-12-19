@@ -285,6 +285,7 @@ int main(int argc, char **argv)
     int ring_viewer = 0;                       /* mainapp sent 40 during this ring (LAN viewer or cloud app) */
     int live_open = 0;                         /* mainapp has a LAN/app live session: its 40 seen, its 41 not yet (T41) */
     long live_t0 = 0;                          /* when that live session opened (log only) */
+    int defer_end = 0;                         /* a viewer's 43 00 / 41 was held back during a ring: send it when the bus is idle again */
     long rearm_at = 0;                         /* send 43 01 again: mainapp's 40 cut the door->monitor audio (T41) */
     long app_at = 0;                           /* answered_app since (safety timeout, T41) */
     char pcmd = 0;                             /* HA command waiting for the 1 s injection spacing */                        /* fake 12 02 sent: mainapp's DEVtalkState is 1 (T29) */
@@ -378,6 +379,18 @@ int main(int argc, char **argv)
                         LOG("relay: monitor took over the HA call\n");
                     }
                     int drop = remote_until && (gkb[2] == 0x15 || gkb[2] == 0x32 || gkb[2] == 0x41 || gkb[2] == 0x43);
+                    /* A viewer that leaves DURING A RING (HA's snapshot at the ring, the notification picture, the card):
+                       mainapp then closes its door-camera session with 43 00 + 41. On the bus that switches the camera and
+                       the call audio off while the monitor is still ringing: black screen, chime cut after 3-4 s. The ring
+                       belongs to the door unit and ends by itself (12 05), so these two frames are
+                       held back and sent, unchanged, as soon as the bus is idle again (defer_end, below in the loop): the
+                       bus gets the same frames as before, only later. Nothing else changes: only while ringing, and only
+                       for a session that was really open (live_open is still its value from before this frame; it is
+                       cleared below). Answers, HA calls and viewers outside a ring never come here. */
+                    int ring_hold = !drop && cstate == ST_RINGING &&
+                                    ((live_open && gkb[2] == 0x41) ||
+                                     ((live_open || defer_end) && gkb[2] == 0x43 && gkn >= 5 && gkb[3] == 0x00));   /* 43 00 may follow its 41 */
+                    if (ring_hold) { drop = 1; defer_end = 1; }
                     if (await17 && gkb[2] == 0x17) { await17 = 0; audio_at = now_ms() + 300; }  /* ringtone stopped */
                     /* log only (no behaviour): the mainapp live session as seen on the bus. A viewer that leaves is closed
                        by mainapp 12-13 s later (T38); these lines make that tail, and a 41 held back by the HA call, visible */
@@ -388,10 +401,12 @@ int main(int argc, char **argv)
                     }
                     if (gkb[2] == 0x41) {
                         if (live_open) LOG("mainapp: live session closed (41) after %ld s%s, state %s\n", (now_ms() - live_t0) / 1000,
-                                           drop ? ", held back (HA call owns the bus)" : "", st_name[cstate]);
+                                           ring_hold ? ", held back (monitor is ringing)" : drop ? ", held back (HA call owns the bus)" : "", st_name[cstate]);
                         else LOG("mainapp: 41 without a live session%s, state %s\n", drop ? " (held back)" : "", st_name[cstate]);
                         live_open = 0;
+                        if (ring_hold) ring_viewer = 0;      /* the skipped branch below would have cleared it */
                     }
+                    if (ring_hold && gkb[2] == 0x43) LOG("mainapp: 43 00 held back (monitor is ringing, a viewer left)\n");
                     /* a 40 from mainapp (live view opened after Answer, or a viewer reconnecting) reaches the bus after our
                        43 01 and cuts the door->monitor audio; a new 43 01 brings it back (T41, door_peak test D1/D2) */
                     if (gkb[2] == 0x40 && remote_until && audio_on) rearm_at = now_ms() + 300;
@@ -504,7 +519,7 @@ int main(int argc, char **argv)
             unlink(MAINAPP_RESET);
             memset(&gk, 0, sizeof gk); gkn = 0;     /* a frame cut off by the kill must not block the injection */
             live_open = 0; ring_viewer = 0; remote_until = 0; await17 = 0; audio_at = 0; rearm_at = 0;
-            talk_faked = 0; fakelen = 0; pcmd = 0;
+            talk_faked = 0; fakelen = 0; pcmd = 0; defer_end = 0;      /* this path sends 43 00 + 41 itself */
             audio_state(0);
             set_state(ST_IDLE, pairfd, "mainapp stopped");
             pendlen  = build_frame(pend, 0x43, &z, 1);                          /* audio_led off */
@@ -512,6 +527,17 @@ int main(int argc, char **argv)
             LOG("relay: mainapp stopped from outside: session forgotten, 43 00 + 41 sent\n");
         }
         if (cstate != ST_RINGING) ring_viewer = 0;
+        if (defer_end && cstate == ST_IDLE) {          /* ring / call over: the bus now gets the end of the viewer's session */
+            if (live_open) {
+                defer_end = 0;                         /* a viewer is open again: its own 43 00 + 41 come when it leaves */
+            } else if (!pendlen) {
+                unsigned char z = 0;
+                pendlen  = build_frame(pend, 0x43, &z, 1);                          /* audio_led off */
+                pendlen += build_frame(pend + pendlen, 0x41, NULL, 0);              /* wifi_monitor_end: door camera off */
+                defer_end = 0;
+                LOG("relay: ring over: replayed the viewer's 43 00 + 41 held back during the ring\n");
+            }
+        }
         if (cstate == ST_ANS_APP && now_ms() - app_at > 120000) set_state(ST_IDLE, pairfd, "answered_app timeout");
         if (!remote_until || !audio_on) rearm_at = 0;
         if (rearm_at && now_ms() >= rearm_at && !pendlen) {
