@@ -76,6 +76,21 @@
 #define AO_MAX_TRIES          10
 #define AO_ERR_LIMIT          25
 
+/* [T59] RTSP connection hygiene. This helper serves ONE go2rtc connection at a time, and go2rtc opens its new
+   connection before it closes the old one when it reconnects, and may leave a connection set up but never started.
+   2026-12-19: one connection from 09:49 had SETUP but never PLAY for 3 hours; every call after that was silent in both
+   directions until go2rtc was restarted (gate: state=1 playing=0 setup0=1 setup1=1 -> open=0).
+   - a NEW connection from the permitted peer replaces the current one (newest wins);
+   - a connection that is not in PLAY and sends no request for IDLE_NOPLAY_MS is closed, so a half-set-up one cannot
+     hold the only slot (a normal client sends PLAY within milliseconds of SETUP);
+   - SETUP without PLAY for NOPLAY_WARN_MS is logged as a WARNING with the reason. */
+#ifndef IDLE_NOPLAY_MS
+#define IDLE_NOPLAY_MS        15000
+#endif
+#ifndef NOPLAY_WARN_MS
+#define NOPLAY_WARN_MS        3000
+#endif
+
 static volatile sig_atomic_t quitting;
 
 static void on_signal(int sig)
@@ -1002,8 +1017,10 @@ static int process_rtsp_request(int fd, const char *req, int *playing,
         long t = mono_ms();
         const char *tr = strcasestr(req, "Transport:");
         int trl = tr ? (int)strcspn(tr, "\r\n") : 0;
-        audio_log("DEBUG", "[%ld.%03ld] RTSP %s %s %.*s\n", t / 1000, t % 1000, method, url,
-                  !strcmp(method, "SETUP") ? trl : 0, tr ? tr : "");
+        /* [T59] INFO for every method except the OPTIONS keepalive: the DESCRIBE/SETUP/PLAY sequence is what shows
+           whether go2rtc started the audio source, and it was invisible at the default log level. */
+        audio_log(!strcmp(method, "OPTIONS") ? "DEBUG" : "INFO", "[%ld.%03ld] RTSP %s %s %.*s\n",
+                  t / 1000, t % 1000, method, url, !strcmp(method, "SETUP") ? trl : 0, tr ? tr : "");
     }
 
     if (!strcmp(method, "OPTIONS")) {
@@ -1101,7 +1118,7 @@ static int configure_client_socket(int fd)
     return 0;
 }
 
-static int serve_client(int fd, const char *state_path)
+static int serve_client(int fd, const char *state_path, int srv, struct in_addr allowed_peer, int *next_fd)
 {
     unsigned char buf[RXBUF + 1U];
     size_t have = 0;
@@ -1109,6 +1126,8 @@ static int serve_client(int fd, const char *state_path)
     unsigned char out_ch = 0, in_ch = 2;
     int hw_on = 0, state = 0, lease_expired = 0;
     long active_since = 0, next_state_check = 0, retry_audio_at = 0, next_silence = 0, next_stats = 0;
+    long last_request = mono_ms();      /* [T59] time of the last RTSP request of this connection */
+    int noplay_warned = 0;
     char session[24];
     uint16_t rtp_seq = 1;
     uint32_t rtp_ts = 0, ssrc = 0x4B343039;
@@ -1126,12 +1145,24 @@ static int serve_client(int fd, const char *state_path)
     for (;;) {
         long now;
         int should_open;
-        struct pollfd pfd;
+        struct pollfd fds[2];
         int pr;
 
         if (quitting)
             break;
         now = mono_ms();
+        if (!playing && setup0 + setup1 != 0 && !noplay_warned && now - last_request > NOPLAY_WARN_MS) {
+            noplay_warned = 1;
+            audio_log("WARNING", "[%ld.%03ld] RTSP client set up (setup0=%d setup1=%d) but no PLAY for %d ms: "
+                      "the audio source was not started by go2rtc\n",
+                      now / 1000, now % 1000, setup0, setup1, (int)(now - last_request));
+        }
+        if (!playing && now - last_request > IDLE_NOPLAY_MS) {
+            audio_log("WARNING", "[%ld.%03ld] RTSP client not in PLAY and silent for %d ms (setup0=%d setup1=%d): "
+                      "closing it so that go2rtc connects again\n",
+                      now / 1000, now % 1000, (int)(now - last_request), setup0, setup1);
+            break;
+        }
         if (now >= next_state_check) {
             next_state_check = now + 100;
             int new_state = state_is_on(state_path);
@@ -1189,15 +1220,40 @@ static int serve_client(int fd, const char *state_path)
             in_used = 0;
         }
 
-        pfd.fd = fd;
-        pfd.events = POLLIN;
-        pfd.revents = 0;
-        pr = poll(&pfd, 1, 10);
+        fds[0].fd = fd;
+        fds[0].events = POLLIN;
+        fds[0].revents = 0;
+        fds[1].fd = srv;
+        fds[1].events = POLLIN;
+        fds[1].revents = 0;
+        pr = poll(fds, 2, 10);
         if (pr < 0 && errno != EINTR)
             break;
-        if (pr > 0 && (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0)
+        if (pr > 0 && (fds[1].revents & POLLIN) != 0) {
+            /* [T59] newest wins: a connection from the permitted peer replaces this one. Others are refused here,
+               as in main(), and do not disturb the current client. */
+            struct sockaddr_in peer2;
+            socklen_t peer2_len = sizeof peer2;
+            int c2 = accept(srv, (struct sockaddr *)&peer2, &peer2_len);
+            if (c2 >= 0) {
+                if (peer2.sin_addr.s_addr != allowed_peer.s_addr) {
+                    char ip2[INET_ADDRSTRLEN] = {0};
+                    (void)inet_ntop(AF_INET, &peer2.sin_addr, ip2, sizeof ip2);
+                    audio_log("WARNING", "reject RTSP peer %s\n", ip2);
+                    (void)close(c2);
+                } else {
+                    long t = mono_ms();
+                    audio_log("INFO", "[%ld.%03ld] new RTSP connection: dropping the current one (playing=%d setup0=%d "
+                              "setup1=%d, idle %d ms)\n", t / 1000, t % 1000, playing, setup0, setup1,
+                              (int)(t - last_request));
+                    *next_fd = c2;
+                    break;
+                }
+            }
+        }
+        if (pr > 0 && (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) != 0)
             break;
-        if (pr > 0 && (pfd.revents & POLLIN) != 0) {
+        if (pr > 0 && (fds[0].revents & POLLIN) != 0) {
             if (have >= RXBUF)
                 break;
             ssize_t n = recv(fd, buf + have, RXBUF - have, 0);
@@ -1252,6 +1308,8 @@ static int serve_client(int fd, const char *state_path)
             memmove(buf, buf + req_len, have - req_len);
             have -= req_len;
 
+            last_request = mono_ms();
+            noplay_warned = 0;
             if (process_rtsp_request(fd, req, &playing, &setup0, &setup1,
                                      &out_ch, &in_ch, session) < 0)
                 return -1;
@@ -1335,6 +1393,7 @@ int main(int argc, char **argv)
     audio_log("INFO", "vimaraudio listening on 0.0.0.0:%d; permitted peer %s; state %s\n",
             port, argv[1], state_path);
 
+    int pending_fd = -1;        /* [T59] connection that replaced the one just served (newest wins) */
     while (!quitting) {
         struct pollfd pfd;
         int r;
@@ -1343,38 +1402,48 @@ int main(int argc, char **argv)
         int c;
         char ip[INET_ADDRSTRLEN] = {0};
 
-        pfd.fd = srv;
-        pfd.events = POLLIN;
-        pfd.revents = 0;
-        r = poll(&pfd, 1, 500);
-        if (r < 0) {
-            if (errno == EINTR)
+        if (pending_fd >= 0) {
+            c = pending_fd;
+            pending_fd = -1;
+            peer_len = sizeof peer;
+            if (getpeername(c, (struct sockaddr *)&peer, &peer_len) < 0)
+                peer.sin_addr = allowed_peer;   /* already checked when it was accepted */
+        } else {
+            pfd.fd = srv;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            r = poll(&pfd, 1, 500);
+            if (r < 0) {
+                if (errno == EINTR)
+                    continue;
+                audio_log("WARNING", "poll(listener): %s\n", strerror(errno));
+                break;
+            }
+            if (r == 0 || (pfd.revents & POLLIN) == 0)
                 continue;
-            audio_log("WARNING", "poll(listener): %s\n", strerror(errno));
-            break;
-        }
-        if (r == 0 || (pfd.revents & POLLIN) == 0)
-            continue;
 
-        c = accept(srv, (struct sockaddr *)&peer, &peer_len);
-        if (c < 0) {
-            if (errno == EINTR)
+            c = accept(srv, (struct sockaddr *)&peer, &peer_len);
+            if (c < 0) {
+                if (errno == EINTR)
+                    continue;
+                audio_log("WARNING", "accept: %s\n", strerror(errno));
                 continue;
-            audio_log("WARNING", "accept: %s\n", strerror(errno));
-            continue;
-        }
-        if (peer.sin_addr.s_addr != allowed_peer.s_addr) {
-            (void)inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof ip);
-            audio_log("WARNING", "reject RTSP peer %s\n", ip);
-            (void)close(c);
-            continue;
+            }
+            if (peer.sin_addr.s_addr != allowed_peer.s_addr) {
+                (void)inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof ip);
+                audio_log("WARNING", "reject RTSP peer %s\n", ip);
+                (void)close(c);
+                continue;
+            }
         }
         (void)inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof ip);
         { long t = mono_ms(); audio_log("INFO", "[%ld.%03ld] RTSP client %s connected\n", t / 1000, t % 1000, ip); }
-        (void)serve_client(c, state_path);
+        (void)serve_client(c, state_path, srv, allowed_peer, &pending_fd);
         (void)close(c);
         { long t = mono_ms(); audio_log("INFO", "[%ld.%03ld] RTSP client disconnected\n", t / 1000, t % 1000); }
     }
+    if (pending_fd >= 0)
+        (void)close(pending_fd);
 
     audio_close();
     (void)close(srv);
