@@ -20,6 +20,7 @@ and relay run on the (rooted) monitor and hand the media straight to Home Assist
 - **Doorbell ring** as an instant HA notification, **with a snapshot** of the caller, and as a call‑state
   sensor you can automate on.
 - **Open the gate / door** from Home Assistant.
+- **Say something at the door** from an automation: text-to-speech or an audio file played on the outdoor unit ([step 5](docs/05-say-at-the-door.md)); nothing extra on the monitor.
 - **Answer and hang up from your phone**, laid out like the indoor monitor's own call screen:
   - video shows on the phones **and** on the indoor monitor while it rings;
   - the first device to answer owns the call; the others show “answered by …”;

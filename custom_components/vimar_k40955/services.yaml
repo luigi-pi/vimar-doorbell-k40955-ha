@@ -1,0 +1,37 @@
+say:
+  name: Say at the door
+  description: >-
+    Play a text (text-to-speech) or an audio file/URL on the speaker of the outdoor unit. Opens the call audio, plays,
+    hangs up. Refused when the door is busy (ringing, a call, or someone watching).
+  fields:
+    message:
+      name: Text
+      description: Text to say. Uses your default text-to-speech engine, or tts_entity_id.
+      example: "Please leave the parcel at the gate"
+      selector: {text: {}}
+    tts_entity_id:
+      name: Text-to-speech engine
+      description: A tts entity, for example tts.piper. Empty = the first one.
+      selector: {entity: {domain: tts}}
+    language:
+      name: Language
+      selector: {text: {}}
+    media:
+      name: Audio file or URL
+      description: Instead of text. Any format ffmpeg reads. A local path must be in allowlist_external_dirs.
+      example: /config/www/gong.mp3
+      selector: {text: {}}
+    volume:
+      name: Volume
+      description: 1.0 = as is. The speaker is small and loud; start at 1.0.
+      default: 1.0
+      selector: {number: {min: 0.1, max: 10, step: 0.1}}
+    lead_in:
+      name: Silence before the sound (s)
+      description: The speaker needs up to 2-3 s to start; audio sent earlier is lost.
+      default: 2.0
+      selector: {number: {min: 0, max: 6, step: 0.5}}
+    host:
+      name: Monitor IP
+      description: Only if not set in the integration options.
+      selector: {text: {}}
