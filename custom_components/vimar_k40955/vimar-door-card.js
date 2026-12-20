@@ -202,7 +202,24 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
     _visibility() {
       const hidden = document.visibilityState === 'hidden';
       if (!hidden) { this._log('DEBUG', 'page visible again, video ' + (this._m.live ? 'open' : 'closed')); return; }
-      if (!this._m.live) { this._log('DEBUG', 'page hidden, no video open'); return; }
+      if (!this._m.live) {
+        // The video was closed moments ago (Hang up, call ended, ring ended): the WebRTC card closes its stream by a
+        // 5 s timer that starts when its element is removed, and the Android app freezes that timer as soon as the page
+        // is hidden (screen off right after the hang-up), so the go2rtc consumer, the relay and the indoor monitor's
+        // video session would stay open. Release it now. Only the element that is NOT on screen is touched.
+        let released = false;
+        try {
+          if (this._cam && !this._cam.parentNode && typeof this._cam.ondisconnect === 'function') {
+            this._cam.ondisconnect();
+            released = true;
+          }
+        } catch (e) {
+          this._log('WARNING', 'releasing the stream on page hidden failed: ' + (e && e.message));
+        }
+        this._log('DEBUG', 'page hidden, no video open' +
+          (released ? ': stream released now (the 5 s timer would not run in the background)' : ''));
+        return;
+      }
       if (this._m.myCall && !this._cfg.hidden_ends_call) {
         this._log('INFO', 'page hidden during my HA call: video kept (hidden_ends_call is off; the screen-off ' +
           'hang-up and the 120 s limit still end the call)');
@@ -232,7 +249,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
         const d = new Date(), pad = (n, w = 2) => String(n).padStart(w, '0');
         const clock = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
         const who = (this._hass.user && this._hass.user.name) || '?';
-        const app = /HomeAssistant/i.test(navigator.userAgent || '') ? 'app' : 'browser';
+        const app = /Home ?Assistant/i.test(navigator.userAgent || '') ? 'app' : 'browser';   // the app says "Home Assistant/<version>"
         // the phone's clock and the page's visibility are in the text: system_log stamps the time HA received it
         // (late, if the app was frozen), so the two show whether the event reached HA when it happened
         const p = this._hass.callService('system_log', 'write',
