@@ -18,8 +18,10 @@ and then:
 > shows which copy of the card a phone really runs, see step 4). It replaces 1.0.1, which only covered the second case above (screen off within
 > 5 s *after* Hang up); a test on a real phone showed that a video that ends *while the screen is already off*
 > (the first case) was still left open. Both are covered now. The change is small and was checked with a script
-> against the real card file (fourteen cases; the same script fails on 1.0.1 for the new case). Step 4 is the
-> test on your phone, and [Going back](#going-back) undoes it. **If you already installed 1.0.1, install this
+> against the real card file (fifteen cases; the same script fails on 1.0.1 for the new case). **Tried on a real
+> phone** (Android 13, Home Assistant app 2026.11.1, K40955 firmware V401R001B002): after *Answer* and a screen-off
+> hang-up the log showed `stream released now` and, 30 ms later, go2rtc's `session end`, and the go2rtc page
+> listed no consumer. Step 4 is the same test on your phone, and [Going back](#going-back) undoes it. **If you already installed 1.0.1, install this
 > one too.**
 
 ## What was wrong, in plain words
@@ -155,6 +157,17 @@ Check, on the PC (replace `<HA_IP>`):
    do not use (delete the Resources entry, or uninstall the integration in HACS).
 3. Restart Home Assistant, force-stop the Home Assistant app, open the dashboard again and look for
    `card 1.0.3 loaded` in the log.
+4. **The file on the server is right but the phone still shows no `card 1.0.3 loaded` line.** The app keeps its own
+   cache of every card URL it has seen, and force-stop does not clear it; a changed `?v=` alone did not help in the
+   one real case seen so far. Copy the file under a **new name** and point the resource at it. The app has never
+   seen that URL, so it must fetch it:
+   ```sh
+   scp ~/vimar-ringfix/home-assistant/vimar-door-card.js root@<HA_IP>:/config/www/vimar-door-card-v103.js
+   ```
+   Settings → Dashboards → ⋮ → Resources → change the Vimar entry to `/local/vimar-door-card-v103.js` (only one
+   Vimar entry may remain) → **Update**, force-stop the app, open the dashboard. (Windows: copy the file with Samba
+   or the File editor under that name.) The card configuration (`type: custom:vimar-door-card`) does not change.
+   Next time use another new name (`-v104`, …).
 
 ## Going back
 
