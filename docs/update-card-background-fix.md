@@ -1,4 +1,4 @@
-# Update: the door card lets go of the video when the screen is off (card 1.0.2)
+# Update: the door card lets go of the video when the screen is off (card 1.0.3)
 
 **Who needs this.** You, if you use the door card on an **Android phone** and the video ends while the screen is
 off, or you switch the screen off within a few seconds after it ended, for example:
@@ -14,7 +14,8 @@ and then:
 - the camera relay (`quii_lan.py`) keeps running and the **indoor monitor stays occupied**,
 - only force-stopping the Home Assistant app frees it.
 
-> **Status.** Card **1.0.2**. It replaces 1.0.1, which only covered the second case above (screen off within
+> **Status.** Card **1.0.3** (the fix itself is from 1.0.2; 1.0.3 adds one log line, `card 1.0.3 loaded`, so a log
+> shows which copy of the card a phone really runs, see step 4). It replaces 1.0.1, which only covered the second case above (screen off within
 > 5 s *after* Hang up); a test on a real phone showed that a video that ends *while the screen is already off*
 > (the first case) was still left open. Both are covered now. The change is small and was checked with a script
 > against the real card file (fourteen cases; the same script fails on 1.0.1 for the new case). Step 4 is the
@@ -69,12 +70,12 @@ Home Assistant → **Settings → Dashboards → ⋮ → Resources**.
    scp ~/vimar-ringfix/home-assistant/vimar-door-card.js root@<HA_IP>:/config/www/vimar-door-card.js
    ```
 3. Make the apps load the new file instead of their cached one: Settings → Dashboards → ⋮ → Resources → click
-   the entry → change the URL to `/local/vimar-door-card.js?v=3` → **Update**. (If it already says `?v=3`, use `?v=4`; any number the apps have not seen.)
+   the entry → change the URL to `/local/vimar-door-card.js?v=4` → **Update**. (If it already says `?v=4`, use `?v=5`; any number the apps have not seen.)
 
 ## Step 2B - with HACS
 
-1. HACS → **Vimar K40955 door card** → ⋮ → **Redownload** → choose the version **`main`** (or `v1.0.2`, if it is
-   in the list) → **Download**.
+1. HACS → **Vimar K40955 door card** → ⋮ → **Redownload** → choose the version **`main`** (or `v1.0.3`, if it is
+   in the list; **not `v1.0.0`**, that is the old card) → **Download**.
 2. Restart Home Assistant (**Settings → System →** power icon at the top right **→ Restart Home Assistant**).
 
 If HACS offers only the old `v1.0.0`, copy the two files by hand instead (from the folder in step 2A):
@@ -101,7 +102,15 @@ load the new card file.)
    **Hang up** on another device or wait for the 120 s limit instead. Wait 20 seconds.
    **Test B, the case 1.0.1 covers:** start the video, press **Hang up** and, **within 3 seconds, press the power
    button**. Wait 20 seconds.
-4. Check (after each test):
+4. **First, prove that the new card is the one the phone runs.** In the raw logs search `vimar.card`. After you open
+   the dashboard on the phone there must be a line
+   ```
+   vimar.card   [… /app … visible] card 1.0.3 loaded
+   ```
+   If that line is **missing**, or the lines say `/browser` although it is the phone, the phone still runs an
+   **older copy** of the card and nothing below can work: see
+   [My phone still runs an old card](#my-phone-still-runs-an-old-card).
+   Then check (after each test):
    - go2rtc: open `http://<HA_IP>:1984`, look at your Vimar stream: **no consumer** from the phone and no
      running producer.
    - **Settings → System → Logs → Show raw logs**, search `vimar`. You should see, in this order:
@@ -126,10 +135,31 @@ load the new card file.)
    - Answer, then lock the screen: the call video is kept (default), as before.
 6. A minute later, `http://<HA_IP>:1984` must again show **no consumer**.
 
+## My phone still runs an old card
+
+Symptom: the log has no `card 1.0.3 loaded` line, or the phone's lines say `/browser`. The phone's user agent
+contains "Home Assistant/…", and only cards older than 1.0.1 label that as `browser`. The reason is almost always
+that **two copies** of the card are installed and the **older one is loaded first** (the first copy to load wins,
+the second is ignored without any message):
+
+1. The **HACS / integration copy**: `/config/custom_components/vimar_k40955/vimar-door-card.js`. It is loaded on
+   every page by the integration, with `?v=<version in manifest.json>`.
+2. The **by-hand copy**: `/config/www/vimar-door-card.js`, listed in Settings → Dashboards → ⋮ → Resources.
+
+Check, on the PC (replace `<HA_IP>`):
+
+1. Open `http://<HA_IP>:8123/vimar_k40955/vimar-door-card.js` (integration copy) and
+   `http://<HA_IP>:8123/local/vimar-door-card.js` (by-hand copy). In each, press **Ctrl+F** and search for
+   `CARD_VERSION`. The page must show `'1.0.3'`. A copy that does not contain `CARD_VERSION` is the old one.
+2. Fix it so that **only one** copy remains: update both to the new file (steps 2A and 2B), or remove the one you
+   do not use (delete the Resources entry, or uninstall the integration in HACS).
+3. Restart Home Assistant, force-stop the Home Assistant app, open the dashboard again and look for
+   `card 1.0.3 loaded` in the log.
+
 ## Going back
 
 - By hand: `ssh root@<HA_IP> "cp /config/www/vimar-door-card.js.before /config/www/vimar-door-card.js"`, set the
-  resource URL back to `/local/vimar-door-card.js?v=5` (any number the apps have not seen), force-stop the app.
+  resource URL back to `/local/vimar-door-card.js?v=6` (any number the apps have not seen), force-stop the app.
 - HACS: Redownload `v1.0.0`, restart Home Assistant, force-stop the app.
 
 If it ever happens anyway (a phone stays a consumer), **force-stop the Home Assistant app**: that always frees it.

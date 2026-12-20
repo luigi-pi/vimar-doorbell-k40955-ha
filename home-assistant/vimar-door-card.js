@@ -51,6 +51,11 @@ export const DEFAULTS = {
   log_level: 'input_select.vimar_log_level',        // verbosity selector shared with the other Vimar components
 };
 
+/** Same as "version" in custom_components/vimar_k40955/manifest.json (the release number). Logged once per page load, so
+ *  a log shows which copy of this file the browser or the phone app really runs. */
+export const CARD_VERSION = '1.0.3';
+let versionLogged = false;
+
 const LOG_LEVELS = ['ERROR', 'WARNING', 'INFO', 'DEBUG'];
 
 /** Is a message of this level written, given the selector's state? Unknown / unavailable selector: INFO. */
@@ -332,6 +337,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
 
     /** React to a HA state update. Does nothing unless call state, owner or the stream flag changed. */
     _update() {
+      if (!versionLogged && this._hass) { versionLogged = true; this._log('INFO', 'card ' + CARD_VERSION + ' loaded'); }
       const st = this._state(), owner = this._owner();
       const prio = this._prio();
       if (this._prioSeen !== undefined && prio !== this._prioSeen && this._m.live) {
