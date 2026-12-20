@@ -1,17 +1,25 @@
-# Update: the door card lets go of the video when the screen goes off right after Hang up
+# Update: the door card lets go of the video when the screen is off (card 1.0.2)
 
-**Who needs this.** You, if you use the door card on an **Android phone** and, after pressing **Hang up**
-(or closing the video), you switch the screen off or leave the app within a few seconds, and then:
+**Who needs this.** You, if you use the door card on an **Android phone** and the video ends while the screen is
+off, or you switch the screen off within a few seconds after it ended, for example:
+
+- you pressed **Answer**, switched the screen off during the call, and the **screen-off hang-up** ended the call,
+- you pressed **Hang up** (or closed the video) and switched the screen off within a few seconds,
+- the ring or the call ended by itself while the phone was locked,
+
+and then:
 
 - the phone stays in go2rtc's list of consumers (a WebRTC connection with the Home Assistant app's user agent)
   for minutes,
 - the camera relay (`quii_lan.py`) keeps running and the **indoor monitor stays occupied**,
 - only force-stopping the Home Assistant app frees it.
 
-> **Status.** New. The change is small and was checked with a script against the real card file (nine cases:
-> released only when the page is hidden, no video is open and the stream element is off screen; every other
-> case behaves as before). It has not yet been tried on a phone: step 4 is that test, and
-> [Going back](#going-back) undoes it.
+> **Status.** Card **1.0.2**. It replaces 1.0.1, which only covered the second case above (screen off within
+> 5 s *after* Hang up); a test on a real phone showed that a video that ends *while the screen is already off*
+> (the first case) was still left open. Both are covered now. The change is small and was checked with a script
+> against the real card file (fourteen cases; the same script fails on 1.0.1 for the new case). Step 4 is the
+> test on your phone, and [Going back](#going-back) undoes it. **If you already installed 1.0.1, install this
+> one too.**
 
 ## What was wrong, in plain words
 
@@ -19,13 +27,15 @@ When the video closes, the stock WebRTC card does not stop its stream at once. I
 in case the video is started again. The Android app **freezes all timers** as soon as the screen goes off or the
 app goes to the background. If that happens inside the 5 seconds, the timer never runs: the stream stays open
 until the app is opened again or force-stopped. The card already closed the stream immediately when the screen
-went off *during* a video, but not in these 5 seconds *after* one.
+went off *during* a video, but not when the video ended while the screen was already off, nor in the 5 seconds
+*after* one.
 
 ## What this update changes
 
-Only the **card file** (`vimar-door-card.js`). When the page becomes hidden, no video is open, and the card's
-stream element is no longer on screen, the card now closes that stream at once instead of waiting for the frozen
-timer. It also names the phone `app` instead of `browser` in the log lines (cosmetic).
+Only the **card file** (`vimar-door-card.js`). It now closes the stream at once instead of waiting for the frozen
+timer in two situations: (1) the video ends **while the page is hidden**, (2) the page becomes hidden while the
+video is already closed and its stream element is waiting for the timer. It also names the phone `app` instead of
+`browser` in the log lines (cosmetic).
 
 Nothing else is touched, on purpose:
 
@@ -33,7 +43,7 @@ Nothing else is touched, on purpose:
 |---|---|
 | The monitor programs (`vimarbridge`, `vimaraudio`), the ring fix | untouched |
 | go2rtc, `quii_lan.py`, the MQTT package, scripts | untouched |
-| Starting the video, its speed, Answer, talk-back, Hang up with the screen on | untouched: the new code runs only while the page is **hidden** and no video is open |
+| Starting the video, its speed, Answer, talk-back, Hang up with the screen on | untouched: the new code runs only while the page is **hidden** and the video is closed |
 | A video on screen | never touched: the element must be off screen |
 
 ## Step 1 - see how your card is installed
@@ -59,11 +69,11 @@ Home Assistant → **Settings → Dashboards → ⋮ → Resources**.
    scp ~/vimar-ringfix/home-assistant/vimar-door-card.js root@<HA_IP>:/config/www/vimar-door-card.js
    ```
 3. Make the apps load the new file instead of their cached one: Settings → Dashboards → ⋮ → Resources → click
-   the entry → change the URL to `/local/vimar-door-card.js?v=2` → **Update**. (Next time use `?v=3`, and so on.)
+   the entry → change the URL to `/local/vimar-door-card.js?v=3` → **Update**. (If it already says `?v=3`, use `?v=4`; any number the apps have not seen.)
 
 ## Step 2B - with HACS
 
-1. HACS → **Vimar K40955 door card** → ⋮ → **Redownload** → choose the version **`main`** (or `v1.0.1`, if it is
+1. HACS → **Vimar K40955 door card** → ⋮ → **Redownload** → choose the version **`main`** (or `v1.0.2`, if it is
    in the list) → **Download**.
 2. Restart Home Assistant (**Settings → System →** power icon at the top right **→ Restart Home Assistant**).
 
@@ -85,19 +95,28 @@ load the new card file.)
 
 1. Set **Vimar - log verbosity** to **DEBUG** for the test.
 2. Phone, on Wi-Fi: open the door view, tap **Start video**, wait for the picture.
-3. **The case this update fixes:** press **Hang up** (or close the video) and, **within 3 seconds, press the
-   power button** (screen off). Wait 20 seconds.
-4. Check:
+3. **Test A, the case 1.0.2 adds:** tap **Answer**, talk for a moment, then press the **power button** (screen
+   off) and leave the phone alone until the **screen-off hang-up** ends the call (the automation *Vimar - hang up when the
+   phone screen goes off* ends it; the Vimar status goes back to idle). If you disabled that automation, press
+   **Hang up** on another device or wait for the 120 s limit instead. Wait 20 seconds.
+   **Test B, the case 1.0.1 covers:** start the video, press **Hang up** and, **within 3 seconds, press the power
+   button**. Wait 20 seconds.
+4. Check (after each test):
    - go2rtc: open `http://<HA_IP>:1984`, look at your Vimar stream: **no consumer** from the phone and no
      running producer.
    - **Settings → System → Logs → Show raw logs**, search `vimar`. You should see, in this order:
      ```
+     # test A
+     vimar.card   [… /app … hidden] video closed: my HA call ended (idle)
+     vimar.card   [… /app … hidden] video closed while the page is hidden: stream released now (the 5 s timer would not run in the background)
+     vimar.camera [...] session end: go2rtc stopped the producer (SIGTERM): the last viewer left; ran …
+     # test B
      vimar.card   [… /app … hidden] video closed: button: …
      vimar.card   [… /app … hidden] page hidden, no video open: stream released now (the 5 s timer would not run in the background)
      vimar.camera [...] session end: go2rtc stopped the producer (SIGTERM): the last viewer left; ran …
      ```
      `/app` (not `/browser`) and the words `stream released now` prove that the new card is the one running. The
-     indoor monitor is free again.
+     indoor monitor is free again. (The `vimar.card` DEBUG lines need the log verbosity from step 1.)
 5. **Make sure nothing else changed** (the rest of the test):
    - Ring (or *Start video*) and tap the notification: the video starts as fast as before.
    - **Answer**: you hear the door and the door hears you. **Hang up** with the screen **on** and stay on the
@@ -110,7 +129,7 @@ load the new card file.)
 ## Going back
 
 - By hand: `ssh root@<HA_IP> "cp /config/www/vimar-door-card.js.before /config/www/vimar-door-card.js"`, set the
-  resource URL back to `/local/vimar-door-card.js?v=3` (any number the apps have not seen), force-stop the app.
+  resource URL back to `/local/vimar-door-card.js?v=5` (any number the apps have not seen), force-stop the app.
 - HACS: Redownload `v1.0.0`, restart Home Assistant, force-stop the app.
 
 If it ever happens anyway (a phone stays a consumer), **force-stop the Home Assistant app**: that always frees it.
@@ -118,8 +137,14 @@ If you want to help, keep the `vimar.card` and `vimar.camera` lines from the han
 
 ## How it works (for the curious)
 
-`_visibility()` in `vimar-door-card.js` runs when the page is shown or hidden. It already closed a **running**
-video immediately. Now, when the page is hidden and **no video is open**, it also calls `ondisconnect()` of the
-WebRTC card's element **if that element is detached from the page** (that is the element still waiting for its
-5 s timer). `ondisconnect()` closes the WebSocket and the peer connection and stops the microphone track; calling
-it again later, from the timer, does nothing. A video that is on screen is never detached, so it is never touched.
+Two places in `vimar-door-card.js` now call `ondisconnect()` of the WebRTC card's element:
+
+- `_show()`, when the video area goes back to the placeholder (the call ended, the ring ended, you closed the
+  video) **and the page is hidden**: it removes the element and releases it at once.
+- `_visibility()`, when the page becomes hidden and **no video is open**, **if the element is detached** (still
+  waiting for its 5 s timer).
+
+`ondisconnect()` closes the WebSocket and the peer connection and stops the microphone track; calling it again
+later, from the timer, does nothing, and showing the video again re-attaches the same element, which reconnects.
+`_visibility()` already closed a **running** video at once. A video that is on screen is never detached, so it is
+never touched by the new code.

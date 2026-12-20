@@ -131,7 +131,7 @@ package, the go2rtc stream and the relay script stay as in the guide (steps 1–
 
 | Path | What it is |
 |---|---|
-| `docs/` | the guide (steps 1–4), [get the stream key](docs/get-stream-key.md), [building](docs/building.md), the [manual method](docs/manual-root.md), [update: chime and camera stay on during a ring](docs/update-ring-fix.md), [update: the card lets go of the video after Hang up](docs/update-card-background-fix.md) |
+| `docs/` | the guide (steps 1–4), [get the stream key](docs/get-stream-key.md), [building](docs/building.md), the [manual method](docs/manual-root.md), [update: chime and camera stay on during a ring](docs/update-ring-fix.md), [update: the card lets go of the video when the screen is off](docs/update-card-background-fix.md) |
 | `tools/vimar.py` | PC helper for Windows / Linux: `serve`, `backup`, `install`, `getkey`, `status` |
 | `custom_components/vimar_k40955/`, `hacs.json` | optional [HACS](#install-the-door-card-with-hacs-optional) package of the dashboard card (a copy of `home-assistant/vimar-door-card.js`, kept identical by CI) |
 | `build.sh` | builds the three monitor programs into `dist/` (also run by GitHub Actions for the Releases) |

@@ -10,5 +10,5 @@
   "issue_tracker": "https://github.com/luigi-pi/vimar-doorbell-k40955-ha/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "1.0.1"
+  "version": "1.0.2"
 }

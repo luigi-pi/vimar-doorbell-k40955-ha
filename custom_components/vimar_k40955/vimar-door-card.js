@@ -207,15 +207,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
         // 5 s timer that starts when its element is removed, and the Android app freezes that timer as soon as the page
         // is hidden (screen off right after the hang-up), so the go2rtc consumer, the relay and the indoor monitor's
         // video session would stay open. Release it now. Only the element that is NOT on screen is touched.
-        let released = false;
-        try {
-          if (this._cam && !this._cam.parentNode && typeof this._cam.ondisconnect === 'function') {
-            this._cam.ondisconnect();
-            released = true;
-          }
-        } catch (e) {
-          this._log('WARNING', 'releasing the stream on page hidden failed: ' + (e && e.message));
-        }
+        const released = !!(this._cam && !this._cam.parentNode) && this._release();
         this._log('DEBUG', 'page hidden, no video open' +
           (released ? ': stream released now (the 5 s timer would not run in the background)' : ''));
         return;
@@ -256,6 +248,19 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
           {logger: 'vimar.card', level: level.toLowerCase(), message: `[${who}/${app} ${clock} ${document.visibilityState}] ${msg}`});
         if (p && typeof p.catch === 'function') p.catch(() => {});
       } catch (e) { /* logging must never break the card */ }
+    }
+
+    /** Close the WebRTC card's stream now. Its own close is a 5 s timer after its element is removed, and the Android
+     *  app does not run timers while the page is hidden (screen off, app in the background): the phone would stay a
+     *  go2rtc consumer, keeping the relay and the indoor monitor's video session open, until the app is force-stopped.
+     *  Returns true when the element's ondisconnect() ran. Never throws. */
+    _release() {
+      try {
+        if (this._cam && typeof this._cam.ondisconnect === 'function') { this._cam.ondisconnect(); return true; }
+      } catch (e) {
+        this._log('WARNING', 'releasing the stream failed: ' + (e && e.message));
+      }
+      return false;
     }
 
     _opened(why) { this._log('INFO', 'video opened: ' + why); }
@@ -391,7 +396,15 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
       const box = this.shadowRoot.querySelector('.video');
       const ph = box.querySelector('.ph');
       if (!this._m.live) {
-        if (this._cam && this._cam.parentNode) this._cam.remove();   // WebRTC card closes after its 5 s delay
+        if (this._cam && this._cam.parentNode) {
+          this._cam.remove();   // WebRTC card closes after its 5 s delay ...
+          // ... unless the page is hidden: a video that ends then (my HA call ended by the screen-off hang-up, the ring
+          // ended, the call was taken over) would never see that timer run. Close it now. (If the page becomes
+          // hidden a moment AFTER this, _visibility() does the same.)
+          if (document.visibilityState === 'hidden' && this._release()) {
+            this._log('DEBUG', 'video closed while the page is hidden: stream released now (the 5 s timer would not run in the background)');
+          }
+        }
         box.classList.remove('live');
         ph.hidden = false;
         const err = box.querySelector('.err'); if (err) err.remove();
