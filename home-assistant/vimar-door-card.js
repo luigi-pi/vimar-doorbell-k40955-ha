@@ -20,7 +20,7 @@
  *   Hang up   -> mqtt.publish <topic>/end_remote, except in state viewing/idle (T38: no "41" while mainapp's
  *                live session is still open)
  *   Open gate -> mqtt.publish <topic>/open_gate
- * Log: opening / closing of the video, with the reason, goes to Home Assistant's log as logger vimar.card (system_log.write),
+ * Log: opening / closing of the video, with the reason, goes to Home Assistant's log as logger custom_components.vimar_k40955.card (system_log.write),
  * filtered by the same verbosity selector as the other Vimar components (input_select.vimar_log_level).
  *
  * Install: copy this file to /config/www/, add the dashboard resource /local/vimar-door-card.js (JavaScript
@@ -47,13 +47,13 @@ export const DEFAULTS = {
                                                     // bridge installed (Answer then takes the call over)
   hidden_ends_call: false,                          // page hidden during a call THIS phone holds: false = the video
                                                     // stays (screen-off hang-up / 120 s limit apply), true = Hang up
-  log: true,                                        // write to the HA log (logger vimar.card)
+  log: true,                                        // write to the HA log (logger custom_components.vimar_k40955.card)
   log_level: 'input_select.vimar_log_level',        // verbosity selector shared with the other Vimar components
 };
 
 /** Same as "version" in custom_components/vimar_k40955/manifest.json (the release number). Logged once per page load, so
  *  a log shows which copy of this file the browser or the phone app really runs. */
-export const CARD_VERSION = '1.0.3';
+export const CARD_VERSION = '1.0.4';
 let versionLogged = false;
 
 const LOG_LEVELS = ['ERROR', 'WARNING', 'INFO', 'DEBUG'];
@@ -237,7 +237,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
       this._update();
     }
 
-    /** Write one line to the HA log (logger vimar.card), if the selector allows its level. Never throws. */
+    /** Write one line to the HA log (logger custom_components.vimar_k40955.card), if the selector allows its level. Never throws. */
     _log(level, msg) {
       try {
         if (!this._cfg.log || !this._hass || !this._hass.callService) return;
@@ -250,7 +250,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
         // the phone's clock and the page's visibility are in the text: system_log stamps the time HA received it
         // (late, if the app was frozen), so the two show whether the event reached HA when it happened
         const p = this._hass.callService('system_log', 'write',
-          {logger: 'vimar.card', level: level.toLowerCase(), message: `[${who}/${app} ${clock} ${document.visibilityState}] ${msg}`});
+          {logger: 'custom_components.vimar_k40955.card', level: level.toLowerCase(), message: `[${who}/${app} ${clock} ${document.visibilityState}] ${msg}`});
         if (p && typeof p.catch === 'function') p.catch(() => {});
       } catch (e) { /* logging must never break the card */ }
     }

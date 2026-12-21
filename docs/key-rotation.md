@@ -1,6 +1,6 @@
 # The stream key changes by itself (SyncTime), and the key guard
 
-**Symptom.** The video of the door card stops. The relay log (`vimar.camera`) shows
+**Symptom.** The video of the door card stops. The relay log (`custom_components.vimar_k40955.camera`) shows
 `connected … live open sent` and then `NO REPLY to the live open`, and the session ends
 with `never reached play`. The monitor's own screen and the ring/gate buttons keep working.
 
@@ -28,7 +28,7 @@ whether it happened in the boot window or in a patched restart was not proven. T
 3. It never stops the boot: a failure is logged as ERROR and `boot.sh` goes on. The rewritten file is checked
    (size, `[SECRET]` present, key fields as expected) before it replaces the original.
 
-Everything appears in `/tmp/vb/boot.log` and, through `vimarlog`, in Home Assistant as `vimar.supervisor`
+Everything appears in `/tmp/vb/boot.log` and, through `vimarlog`, in Home Assistant as `custom_components.vimar_k40955.supervisor`
 (`key guard: …`). Switch it off with `touch /mntfs/vimarbridge/disable-keyguard`.
 
 ### Set it up once (video must work now)

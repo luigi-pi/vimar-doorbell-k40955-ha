@@ -133,7 +133,7 @@ It must print **1**. `0` means the old program is still there: repeat step 3 wit
    **Answer** gives two-way audio as before.
 5. Ring again and answer **at the indoor monitor**: normal call.
 
-In Home Assistant: **Settings → System → Logs → Show raw logs**, search for `vimar.bridge`. In
+In Home Assistant: **Settings → System → Logs → Show raw logs**, search for `custom_components.vimar_k40955.bridge`. In
 step 3 you will see lines like:
 
 ```
@@ -156,7 +156,7 @@ ssh root@<MONITOR_IP> reboot
 
 Nothing else was changed on the monitor or in Home Assistant, so this is a complete undo. If you
 want to help: before going back, set the log verbosity to **DEBUG**, ring once, and keep the
-`vimar.bridge` and `vimar.camera` lines of that ring from *Show raw logs*.
+`custom_components.vimar_k40955.bridge` and `custom_components.vimar_k40955.camera` lines of that ring from *Show raw logs*.
 
 ## How it works (for the curious)
 

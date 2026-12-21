@@ -104,10 +104,10 @@ load the new card file.)
    **Hang up** on another device or wait for the 120 s limit instead. Wait 20 seconds.
    **Test B, the case 1.0.1 covers:** start the video, press **Hang up** and, **within 3 seconds, press the power
    button**. Wait 20 seconds.
-4. **First, prove that the new card is the one the phone runs.** In the raw logs search `vimar.card`. After you open
+4. **First, prove that the new card is the one the phone runs.** In the raw logs search `custom_components.vimar_k40955.card`. After you open
    the dashboard on the phone there must be a line
    ```
-   vimar.card   [… /app … visible] card 1.0.3 loaded
+   custom_components.vimar_k40955.card   [… /app … visible] card 1.0.3 loaded
    ```
    If that line is **missing**, or the lines say `/browser` although it is the phone, the phone still runs an
    **older copy** of the card and nothing below can work: see
@@ -118,16 +118,16 @@ load the new card file.)
    - **Settings → System → Logs → Show raw logs**, search `vimar`. You should see, in this order:
      ```
      # test A
-     vimar.card   [… /app … hidden] video closed: my HA call ended (idle)
-     vimar.card   [… /app … hidden] video closed while the page is hidden: stream released now (the 5 s timer would not run in the background)
-     vimar.camera [...] session end: go2rtc stopped the producer (SIGTERM): the last viewer left; ran …
+     custom_components.vimar_k40955.card   [… /app … hidden] video closed: my HA call ended (idle)
+     custom_components.vimar_k40955.card   [… /app … hidden] video closed while the page is hidden: stream released now (the 5 s timer would not run in the background)
+     custom_components.vimar_k40955.camera [...] session end: go2rtc stopped the producer (SIGTERM): the last viewer left; ran …
      # test B
-     vimar.card   [… /app … hidden] video closed: button: …
-     vimar.card   [… /app … hidden] page hidden, no video open: stream released now (the 5 s timer would not run in the background)
-     vimar.camera [...] session end: go2rtc stopped the producer (SIGTERM): the last viewer left; ran …
+     custom_components.vimar_k40955.card   [… /app … hidden] video closed: button: …
+     custom_components.vimar_k40955.card   [… /app … hidden] page hidden, no video open: stream released now (the 5 s timer would not run in the background)
+     custom_components.vimar_k40955.camera [...] session end: go2rtc stopped the producer (SIGTERM): the last viewer left; ran …
      ```
      `/app` (not `/browser`) and the words `stream released now` prove that the new card is the one running. The
-     indoor monitor is free again. (The `vimar.card` DEBUG lines need the log verbosity from step 1.)
+     indoor monitor is free again. (The `custom_components.vimar_k40955.card` DEBUG lines need the log verbosity from step 1.)
 5. **Make sure nothing else changed** (the rest of the test):
    - Ring (or *Start video*) and tap the notification: the video starts as fast as before.
    - **Answer**: you hear the door and the door hears you. **Hang up** with the screen **on** and stay on the
@@ -176,7 +176,7 @@ Check, on the PC (replace `<HA_IP>`):
 - HACS: Redownload `v1.0.0`, restart Home Assistant, force-stop the app.
 
 If it ever happens anyway (a phone stays a consumer), **force-stop the Home Assistant app**: that always frees it.
-If you want to help, keep the `vimar.card` and `vimar.camera` lines from the hang-up until `session end:`.
+If you want to help, keep the `custom_components.vimar_k40955.card` and `custom_components.vimar_k40955.camera` lines from the hang-up until `session end:`.
 
 ## How it works (for the curious)
 

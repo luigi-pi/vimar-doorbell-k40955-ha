@@ -143,8 +143,14 @@ Enable Home Assistant's logger integration in `/config/configuration.yaml` so IN
 ```yaml
 logger:
   logs:
-    vimar: debug
+    custom_components.vimar_k40955: debug
 ```
+
+All Vimar logs (monitor, camera relay, card and the `say` action) are written under the integration's logger
+`custom_components.vimar_k40955.*`, so with the integration installed you can open **Settings → System → Logs →
+Filters** and choose *Vimar K40955 door card*, or search for `vimar_k40955`. (Before card 1.0.4 they were called
+`vimar.*`; change an old `vimar: debug` line to the one above.) The integration's own *Enable debug logging* button
+switches the same loggers.
 
 The messages appear under **Settings → System → Logs → Home Assistant → Show raw logs**. The condensed view stores warnings and errors only; use **Show raw logs** for INFO and DEBUG. The selector's state is restored by Home Assistant and republished when Home Assistant starts. Keep DEBUG on only while diagnosing a problem.
 
@@ -152,16 +158,16 @@ The messages appear under **Settings → System → Logs → Home Assistant → 
 
 | Logger | Source | Lines worth knowing |
 |---|---|---|
-| `vimar.camera` | `quii_lan.py` (webhook) | `start …` (pid, parent pid, notify/log-webhook), `play accepted after X s`, `session end: <reason>; ran X s, N frames`, camera-off restart and its 60 s suppression, hang-up notice from the monitor, `waited X s for the previous session` |
-| `vimar.card` | `vimar-door-card.js` (`system_log.write`) | `[user/app\|browser HH:MM:SS.mmm visible\|hidden] video opened: <why>`, `video closed: <why>`, `page hidden …`, `Hang up …`, call-state transitions (DEBUG) |
-| `vimar.bridge` | `vimarbridge.c` (MQTT) | state changes, `mainapp: live session opened (40)` / `closed (41) after N s[, held back …]` |
+| `custom_components.vimar_k40955.camera` | `quii_lan.py` (webhook) | `start …` (pid, parent pid, notify/log-webhook), `play accepted after X s`, `session end: <reason>; ran X s, N frames`, camera-off restart and its 60 s suppression, hang-up notice from the monitor, `waited X s for the previous session` |
+| `custom_components.vimar_k40955.card` | `vimar-door-card.js` (`system_log.write`) | `[user/app\|browser HH:MM:SS.mmm visible\|hidden] video opened: <why>`, `video closed: <why>`, `page hidden …`, `Hang up …`, call-state transitions (DEBUG) |
+| `custom_components.vimar_k40955.bridge` | `vimarbridge.c` (MQTT) | state changes, `mainapp: live session opened (40)` / `closed (41) after N s[, held back …]` |
 
 `quii_lan.py` also writes the same lines, with millisecond time stamps and its pid, to its `--log` file, which is
 the only copy when Home Assistant is down or slow (the first failed webhook post is noted there once; the
 `session end` line carries the count of lost messages). Messages of one relay run share the `[pid]` prefix, so
 a restart loop is easy to see.
 
-`vimar.card` lines are sent only while the log selector allows their level (the same selector as above; a missing
+`custom_components.vimar_k40955.card` lines are sent only while the log selector allows their level (the same selector as above; a missing
 selector means INFO). Set `log: false` in the card configuration to stop them.
 
 The camera webhook is `vimar_k40955_log` and is restricted to local requests. Keep the go2rtc exec source on the same trusted LAN as Home Assistant; do not expose this webhook externally.
@@ -333,7 +339,7 @@ door is not affected. Still open: a short gap of dropped talk-back chunks at the
 heard at the door. The camera and ring are fine. Seen once so far (2026-11-25); whether it happens on every
 answer or only some is not yet known.
 
-**What the logs show** (`vimar.audio`, with the log selector on DEBUG), right after `relay: mainapp stood down, audio on`:
+**What the logs show** (`custom_components.vimar_k40955.audio`, with the log selector on DEBUG), right after `relay: mainapp stood down, audio on`:
 
 ```
 AI active: 8000 Hz, 16-bit, 320 samples/frame, 30 frames; AO available (not enabled until backchannel SETUP)
@@ -375,7 +381,7 @@ became active and the first 2 s stats window showed `ao_err=17` (about 0.34 s of
 whose first try worked and where speech started 50 ms later, the first window was clean (96 of 96 chunks written).
 It is not known whether the failed first try or the 1 s without any write caused it. The two new log lines show it.
 
-**Test of the T58 fix** (on the monitor, log selector on DEBUG, `vimar.audio` logger)
+**Test of the T58 fix** (on the monitor, log selector on DEBUG, `custom_components.vimar_k40955.audio` logger)
 1. Rebuild `dist/vimaraudio`, run `vimar.py install <MONITOR_IP>` and reboot the monitor ([3.3](03-on-device.md)).
 2. Answer 10 calls from the phone, each time speaking for a few seconds. For each call note the `AO talkback active`
    line (ms and try) and whether the door heard you.
@@ -399,6 +405,6 @@ It is not known whether the failed first try or the 1 s without any write caused
 | The indoor monitor says *device occupied* | a phone or dashboard is showing the video; close it (see the note in 4.6) |
 | With *save a picture at every ring* on: the chime stops after 3-4 s, the monitor's screen goes black, the Hi-Fi chime automation does not run | the bridge cut the ring's camera when the snapshot's viewer left: update `vimarbridge`, [update-ring-fix.md](update-ring-fix.md) |
 | The video spins forever on mobile data, works on Wi-Fi | the phone's mobile network cannot be reached for the media (symmetric NAT): see [4.9](#49-away-from-home-remote-access) |
-| The video keeps running with the phone locked | look for `vimar.card … page hidden` in the logs; none means the app did not deliver `visibilitychange` (note the app version); `hidden_ends_call` (4.6); the go2rtc line in 4.3 |
+| The video keeps running with the phone locked | look for `custom_components.vimar_k40955.card … page hidden` in the logs; none means the app did not deliver `visibilitychange` (note the app version); `hidden_ends_call` (4.6); the go2rtc line in 4.3 |
 | The phone is still a go2rtc consumer (WebRTC, Android user agent) minutes after Hang up or after a call ended with the screen off, the monitor stays occupied | the video ended while the screen was off (or within 5 s of Hang up) and the frozen timer never closed the stream: update the card to **1.0.3** (the log must show `card 1.0.3 loaded`; if not, an older copy is loaded first), [update-card-background-fix.md](update-card-background-fix.md) (until then: force-stop the app) |
 | The indoor monitor's screen is interrupted every few minutes | a stale viewer keeps the relay alive: every relay restart opens a new session on the monitor. Look at `session end:` lines and their `ran … s` |

@@ -366,7 +366,7 @@ automation:
     actions:
       - action: system_log.write
         data:
-          logger: "vimar.{{ trigger.payload_json.get('component') }}"
+          logger: "custom_components.vimar_k40955.{{ trigger.payload_json.get('component') }}"
           level: "{{ trigger.payload_json.get('level') | lower }}"
           message: "{{ trigger.payload_json.get('message', '') }}"
 
@@ -413,6 +413,6 @@ automation:
     actions:
       - action: system_log.write
         data:
-          logger: vimar.camera
+          logger: custom_components.vimar_k40955.camera
           level: "{{ trigger.json.get('level') | lower }}"
           message: "{{ trigger.json.get('message', '') }}"
