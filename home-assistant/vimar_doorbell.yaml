@@ -16,12 +16,14 @@
 #     interactive -> enable "Interactive" in Companion app -> Settings -> Manage sensors on each phone
 #   the same Interactive sensors again in the trigger list of "hang up when the phone screen goes off"
 #   camera.vimar_door -> picture for the notification (R1, T56): Settings -> Devices & services -> Add integration ->
-#                     Generic Camera, Still image URL http://<HA IP>:1984/api/frame.jpeg?src=vimar_k40955 (go2rtc),
+#                     Generic Camera, Still image URL http://127.0.0.1:1984/api/frame.jpeg?src=vimar_k40955 (go2rtc, same machine as HA),
 #                     no stream source. The integration names the entity after the URL host (camera.192_168_...):
 #                     rename its entity ID to camera.vimar_door. It fetches one frame only when asked (~3 s).
 #   /lovelace/door -> path of the Door view (door_view.yaml). If the view is not on the default dashboard, replace
 #                     /lovelace/ by the dashboard's URL path (e.g. /dashboard-dashboard/), as shown in the address bar
 # 1) PACKAGE: copy to /config/packages/vimar_doorbell.yaml (packages enabled in configuration.yaml), restart HA.
+#    Then give the two webhooks below a secret name (docs/06-security.md):
+#      python3 tools/vimar.py webhook-ids /config/packages/vimar_doorbell.yaml /config/go2rtc.yaml
 # 2) CARD: copy vimar-door-card.js to /config/www/ and add it as a dashboard resource (docs/04-home-assistant.md, 4.6).
 # 3) VIEW: door_view.yaml (Edit view -> Edit in YAML, paste); delete the old Door / Door live views.
 # 4) SETTINGS: the cog under the video in door_view.yaml opens the settings pop-up (needs browser_mod).

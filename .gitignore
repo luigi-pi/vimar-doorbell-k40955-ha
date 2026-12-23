@@ -11,6 +11,13 @@ mainapp.*
 authorized_keys
 id_ed25519*
 
+# Logs and key-state copies can hold keys or addresses
+*.log
+*credentials*.json
+ini.good
+ini.rotated
+ini.good.new
+
 # Working folders of tools/vimar.py (files copied from your monitor, flash backup)
 work/
 backup/

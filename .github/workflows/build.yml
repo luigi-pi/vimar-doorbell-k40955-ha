@@ -1,6 +1,9 @@
 # Builds the three programs that run on the monitor and packs the complete kit as one zip file.
 # - every push / pull request: the zip is attached to the workflow run ("Artifacts")
-# - a tag like v1.0.0:         the zip is published on the Releases page
+# - a tag like v1.0.0:         the zip is published on the Releases page, with a signed build attestation
+#   (gh attestation verify vimar-k40955-kit.zip --repo luigi-pi/vimar-doorbell-k40955-ha)
+# Every action is pinned to a commit (the tag is in the comment): a tag can be moved, a commit cannot.
+# To update one: look up the commit of the new tag (git ls-remote --tags <repo>), change both, and let CI run.
 name: Build the kit
 
 on:
@@ -17,12 +20,16 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
 
-      - name: Install the ARM cross-compiler
+      - name: Install the ARM cross-compiler and the tools of the tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabi libc6-dev-armel-cross make curl bzip2 qemu-user zip
+          sudo apt-get install -y --no-install-recommends gcc-arm-linux-gnueabi libc6-dev-armel-cross make curl bzip2 qemu-user zip \
+            libbearssl-dev ffmpeg wget openssh-client mosquitto mosquitto-clients
+          sudo systemctl stop mosquitto || true     # the tests start their own broker
 
       - name: Build
         run: ./build.sh
@@ -40,6 +47,15 @@ jobs:
           python3 -m py_compile custom_components/vimar_k40955/*.py
           python3 -c "import json; [json.load(open(f)) for f in ('hacs.json','custom_components/vimar_k40955/manifest.json','custom_components/vimar_k40955/translations/en.json')]"
           sh -n on-device/ssh/ram-ssh.sh && sh -n on-device/ssh/make-permanent.sh && sh -n on-device/ssh/start.sh && sh -n on-device/boot.sh && sh -n on-device/keyguard.sh
+          sh -n tests/run_bridge_retain.sh && sh -n tests/run_vimaraudio_parse.sh && sh -n tests/test_broker_acl.sh
+
+      - name: Tests (run on this machine, not on the monitor)
+        run: |
+          set -x
+          python3 -m unittest tests.test_talk_mock tests.test_say_validation tests.test_recovery_flow tests.test_webhook_ids -v
+          sh tests/run_bridge_retain.sh          # retained MQTT commands are ignored, live ones act
+          sh tests/run_vimaraudio_parse.sh       # request-head parsing of the audio helper
+          sh tests/test_broker_acl.sh            # the broker access list does what docs/06-security.md says
 
       - name: Pack the kit (all files of the repository + dist/)
         run: |
@@ -50,7 +66,7 @@ jobs:
           zip -qr vimar-k40955-kit.zip vimar-k40955-kit
           sha256sum vimar-k40955-kit.zip > vimar-k40955-kit.zip.sha256
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: vimar-k40955-kit
           path: |
@@ -62,11 +78,17 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: write        # create the release
+      id-token: write        # sign the attestation
+      attestations: write    # store the attestation
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: vimar-k40955-kit
+      - name: Attest where the zip was built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: vimar-k40955-kit.zip
       - name: Publish on the Releases page
         env:
           GH_TOKEN: ${{ github.token }}

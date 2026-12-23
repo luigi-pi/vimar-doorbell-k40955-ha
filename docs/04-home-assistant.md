@@ -68,6 +68,19 @@ Merge [`go2rtc.example.yaml`](../home-assistant/go2rtc.example.yaml) into `/conf
 the file if it does not exist) and fill in the two addresses, then restart Home Assistant. The
 `--notify` webhook is what lets the **indoor monitor take the call back** when you swipe it.
 
+**Security: do this part (about two minutes).** The example starts with `api: listen: "127.0.0.1:1984"` and
+`rtsp: listen: "127.0.0.1:8554"`. Without them go2rtc answers every device on your network without a password,
+and its API can add `exec:` streams, which run commands on the Home Assistant machine. Keep those two lines (merge
+them into any `api:` / `rtsp:` block you already have), use go2rtc 1.9.14 or newer, and read
+[06 — Security](06-security.md). Then give the two webhooks a secret name:
+
+```sh
+python3 tools/vimar.py webhook-ids /config/packages/vimar_doorbell.yaml /config/go2rtc.yaml
+```
+
+Restart Home Assistant afterwards. The `--notify` and `--log-webhook` addresses in the exec line and the
+`webhook_id:` lines in the package must carry the same names; the command keeps them in step.
+
 The exec line ends with `#killsignal=15#killtimeout=2`. Without it go2rtc stops the relay with SIGKILL when
 the last viewer leaves, so the relay cannot log why it ended and closes its socket to the monitor only
 because the kernel does it. With it go2rtc sends SIGTERM and `quii_lan.py` logs `session end: go2rtc stopped
@@ -80,7 +93,9 @@ the end of the session (a normal TCP close either way). To see go2rtc's own side
 
 Settings → Devices & services → **Add integration → Generic Camera**:
 
-- **Still image URL:** `http://<HA_IP>:1984/api/frame.jpeg?src=vimar_k40955`
+- **Still image URL:** `http://127.0.0.1:1984/api/frame.jpeg?src=vimar_k40955` (go2rtc listens only on the Home
+  Assistant machine, see 4.3; if go2rtc is an add-on or runs elsewhere, use its address and the user name and password
+  you set there: `http://user:password@<GO2RTC_IP>:1984/...`)
 - **Stream source:** leave empty
 - **Verify SSL:** off
 
@@ -170,7 +185,7 @@ a restart loop is easy to see.
 `custom_components.vimar_k40955.card` lines are sent only while the log selector allows their level (the same selector as above; a missing
 selector means INFO). Set `log: false` in the card configuration to stop them.
 
-The camera webhook is `vimar_k40955_log` and is restricted to local requests. Keep the go2rtc exec source on the same trusted LAN as Home Assistant; do not expose this webhook externally.
+The camera webhook is `vimar_k40955_log` and is restricted to local requests (and, once you have run `vimar.py webhook-ids`, carries a secret suffix, see [06](06-security.md)). Keep the go2rtc exec source on the same trusted LAN as Home Assistant; do not expose this webhook externally.
 
 ## 4.6 The door card and view
 

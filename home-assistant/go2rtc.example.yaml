@@ -1,10 +1,28 @@
 # go2rtc stream for the K40955. Merge into your go2rtc.yaml (WebRTC Camera add-on / integration).
 # Replace <MONITOR_IP> and <HA_IP>. Keep each exec: line on ONE line.
+# Then run:  python3 tools/vimar.py webhook-ids <this file> <your copy of vimar_doorbell.yaml>  (secret webhook names)
 #
 # "#killsignal=15#killtimeout=2" at the end of the video line: when the last viewer leaves, go2rtc stops the relay
 # with SIGTERM instead of its default SIGKILL (go2rtc 1.9.x). The relay then logs why it ended ("session end: ..."),
 # closes the monitor session itself and sends its last log lines to HA; after 2 s go2rtc kills it anyway.
 # Without it the relay is killed silently and the log shows no reason.
+
+# SECURITY (docs/06-security.md, read it): go2rtc's HTTP API can add "exec:" streams, which run commands on this
+# machine, and by default the API (1984) and the RTSP server (8554) answer EVERY device on your network without a
+# password. Keep both on this machine. Home Assistant talks to go2rtc over localhost, and the card's media goes
+# over WebRTC (8555), which stays open. Use go2rtc 1.9.14 or newer.
+# If your go2rtc runs as an add-on, in another container or on another machine, "127.0.0.1" cannot work: set
+# api.username/password there instead and let only Home Assistant reach 1984/8554 (firewall).
+api:
+  listen: "127.0.0.1:1984"
+rtsp:
+  listen: "127.0.0.1:8554"
+
+# Optional, stricter: allow only the programs you really use for exec/ffmpeg sources. The value is the first word of
+# the exec command. The simple form below still allows any python3 command; for a real limit, make quii_lan.py
+# executable (chmod +x), start it by its full path in the exec line and list that path here (docs/06-security.md).
+# exec:
+#   allow_paths: [python3, ffmpeg]
 
 streams:
   vimar_k40955:

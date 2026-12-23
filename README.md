@@ -69,6 +69,10 @@ Then do the steps in order:
 4. **[Set up Home Assistant](docs/04-home-assistant.md)** — the video key, the video relay, the card,
    the package and the companion‑app settings.
 
+Then read **[Security](docs/06-security.md)** (about ten minutes): it lists what this kit exposes on your network and
+what to change, among others to keep go2rtc on the Home Assistant machine and to limit the monitor's MQTT login. Already
+installed? [Update: security hardening](docs/update-security-hardening.md).
+
 ### Windows and Linux
 
 Commands are typed in a terminal window opened **in the kit folder**:
@@ -132,8 +136,10 @@ package, the go2rtc stream and the relay script stay as in the guide (steps 1–
 
 | Path | What it is |
 |---|---|
-| `docs/` | the guide (steps 1–4), [get the stream key](docs/get-stream-key.md), [building](docs/building.md), the [manual method](docs/manual-root.md), [update: chime and camera stay on during a ring](docs/update-ring-fix.md), [update: the card lets go of the video when the screen is off](docs/update-card-background-fix.md) |
-| `tools/vimar.py` | PC helper for Windows / Linux: `serve`, `backup`, `install`, `getkey`, `status` |
+| `docs/` | the guide (steps 1–4), [get the stream key](docs/get-stream-key.md), [building](docs/building.md), the [manual method](docs/manual-root.md), [update: chime and camera stay on during a ring](docs/update-ring-fix.md), [update: the card lets go of the video when the screen is off](docs/update-card-background-fix.md), [security](docs/06-security.md) and its [update](docs/update-security-hardening.md) |
+| `tools/vimar.py` | PC helper for Windows / Linux: `serve`, `backup`, `install`, `getkey`, `status`, `webhook-ids` |
+| `tests/` | tests that run on a PC and in CI (bridge command handling, audio parser, `say` checks, recovery flow, broker access list, webhook names) |
+| `SECURITY.md` | how to report a problem |
 | `custom_components/vimar_k40955/`, `hacs.json` | optional [HACS](#install-the-door-card-with-hacs-optional) package of the dashboard card (a copy of `home-assistant/vimar-door-card.js`, kept identical by CI) |
 | `build.sh` | builds the three monitor programs into `dist/` (also run by GitHub Actions for the Releases) |
 | `on-device/ssh/` | scripts run on the monitor in step 2: temporary SSH server, make it permanent / undo |

@@ -113,8 +113,9 @@ load the new card file.)
    **older copy** of the card and nothing below can work: see
    [My phone still runs an old card](#my-phone-still-runs-an-old-card).
    Then check (after each test):
-   - go2rtc: open `http://<HA_IP>:1984`, look at your Vimar stream: **no consumer** from the phone and no
-     running producer.
+   - go2rtc: open `http://127.0.0.1:1984` **on the Home Assistant machine** (go2rtc listens only there since the
+     security hardening, [docs/06](06-security.md); from your PC: `ssh -L 1984:127.0.0.1:1984 <user>@<HA_IP>`, then
+     `http://127.0.0.1:1984`), look at your Vimar stream: **no consumer** from the phone and no running producer.
    - **Settings → System → Logs → Show raw logs**, search `vimar`. You should see, in this order:
      ```
      # test A
@@ -135,7 +136,7 @@ load the new card file.)
    - Start the video and **lock the screen without hanging up**: the video closes at once
      (`video closed: page hidden`), as before.
    - Answer, then lock the screen: the call video is kept (default), as before.
-6. A minute later, `http://<HA_IP>:1984` must again show **no consumer**.
+6. A minute later, go2rtc's page (as above) must again show **no consumer**.
 
 ## My phone still runs an old card
 

@@ -1,0 +1,37 @@
+# Access rules for the Mosquitto broker add-on (docs/06-security.md, "Broker login").
+# Copy to /share/mosquitto/accesscontrollist. Also create /share/mosquitto/acl.conf containing the single line
+#     acl_file /share/mosquitto/accesscontrollist
+# and set  customize: {active: true, folder: mosquitto}  in the add-on configuration, then restart the add-on.
+#
+# WARNING: once an ACL is active EVERY login is checked against it. A user that has no block below can neither
+# publish nor subscribe. Add a block for each MQTT user you have (other devices, Zigbee2MQTT, ESPHome, ...), BEFORE you
+# restart the add-on. List them in Settings -> People -> Users and in the add-on's "logins".
+#
+# "vimar" below is the Home Assistant user you made for the monitor (docs/03-on-device.md, 3.1). If your bridge.conf
+# changes base= or node=, change vimar/k40955 and vimar_k40955 here to the same values.
+
+# Home Assistant and the add-ons need full access (the add-on's own documentation says so).
+user homeassistant
+topic readwrite #
+
+user addons
+topic readwrite #
+
+# The doorbell monitor. It may listen to its own commands and to Home Assistant's "I restarted" message, and
+# publish its own state and its discovery messages: nothing else. In particular it may not write to .../cmd/...
+# (so a stolen monitor login cannot press "open gate" itself) and may not read other devices' topics.
+user vimar
+topic read vimar/k40955/cmd/+
+topic read homeassistant/status
+topic write vimar/k40955/status
+topic write vimar/k40955/state
+topic write vimar/k40955/event
+topic write vimar/k40955/stats
+topic write vimar/k40955/log
+topic write homeassistant/event/vimar_k40955/+/config
+topic write homeassistant/sensor/vimar_k40955/+/config
+topic write homeassistant/button/vimar_k40955/+/config
+
+# Your other MQTT users go here, for example:
+# user zigbee2mqtt
+# topic readwrite #
