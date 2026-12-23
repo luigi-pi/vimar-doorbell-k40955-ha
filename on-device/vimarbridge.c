@@ -1002,7 +1002,7 @@ static int publish_stats(void)
     return mqtt_publish(t_, js, 0);
 }
 
-static void on_publish(const unsigned char *b, size_t n)
+static void on_publish(const unsigned char *b, size_t n, int retained)
 {
     if (n < 2) return;
     size_t tl = (b[0] << 8) | b[1];
@@ -1033,6 +1033,12 @@ static void on_publish(const unsigned char *b, size_t n)
         return;
     }
     if (pll != 5 || memcmp(pl, "PRESS", 5)) return;
+    /* A command is an action, never a state. A retained PRESS is a stored
+     * copy that the broker replays on every (re)subscribe, so it would fire
+     * again after each reconnect or reboot, and anyone who ever managed to
+     * publish one with retain=1 could keep the gate or reboot armed. Only a
+     * live publish counts; log_level (above) is state and may be retained. */
+    if (retained) { WARN("mqtt: ignored retained command %s\n", what); return; }
     char c = 0;
     if (!strcmp(what, "open_gate")) c = 'G';
     else if (!strcmp(what, "hang_up")) c = 'H';
@@ -1065,7 +1071,7 @@ static int process_input(void)
             if (body[1] != 0) { WARN("mqtt: connack refused rc=%d\n", body[1]); return -1; }
             connacked = 1;
         } else if (type == 0x30) {                        /* PUBLISH (QoS0 expected) */
-            if (((in[0] >> 1) & 3) == 0) on_publish(body, rl);
+            if (((in[0] >> 1) & 3) == 0) on_publish(body, rl, in[0] & 1);
         }                                                 /* SUBACK / PINGRESP: ignore */
         memmove(in, in + total, inlen - total); inlen -= total;
     }

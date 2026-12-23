@@ -699,23 +699,41 @@ static int track_from_url(const char *url)
     return -1;
 }
 
-static int parse_content_length(const char *h)
+/* Content-Length of one request. `h` is the request head only (up to and including the blank line), so a
+ * header-looking line in a body or in the next pipelined request is never read. The name is matched at the start
+ * of a line (an "X-Content-Length:" header does not count) and two different values are refused (-1) rather
+ * than guessing which one a stricter parser upstream would have used. No header means no body (0). */
+static int parse_content_length(const char *h, size_t hlen)
 {
-    const char *p = strcasestr(h, "Content-Length:");
-    char *end;
-    long n;
+    const char *stop = h + hlen;
+    const char *line = h;
+    int seen = 0;
+    int value = 0;
 
-    if (p == NULL)
-        return 0;
-    p += 15;
-    while (*p == ' ' || *p == '\t')
-        p++;
-    errno = 0;
-    n = strtol(p, &end, 10);
-    if (errno != 0 || end == p || n < 0 || n > 8192 ||
-        (*end != '\r' && *end != '\n' && *end != '\0'))
-        return -1;
-    return (int)n;
+    while (line < stop) {
+        if ((size_t)(stop - line) > 15U && strncasecmp(line, "Content-Length:", 15) == 0) {
+            const char *p = line + 15;
+            char *end;
+            long n;
+
+            while (*p == ' ' || *p == '\t')
+                p++;
+            errno = 0;
+            n = strtol(p, &end, 10);
+            if (errno != 0 || end == p || n < 0 || n > 8192 ||
+                (*end != '\r' && *end != '\n' && *end != '\0'))
+                return -1;
+            if (seen && value != (int)n)
+                return -1;
+            seen = 1;
+            value = (int)n;
+        }
+        const char *nl = memchr(line, '\n', (size_t)(stop - line));
+        if (nl == NULL)
+            break;
+        line = nl + 1;
+    }
+    return value;
 }
 
 static void parse_cseq(const char *h, char *out, size_t cap)
@@ -1293,7 +1311,7 @@ static int serve_client(int fd, const char *state_path, int srv, struct in_addr 
 
             size_t headlen = (size_t)(end - buf);
             buf[have] = '\0';       /* buf is not a C string: stop strcasestr at the received bytes */
-            int content = parse_content_length((const char *)buf);
+            int content = parse_content_length((const char *)buf, headlen);
             if (content < 0)
                 return -1;
             if (have < headlen + (size_t)content)
