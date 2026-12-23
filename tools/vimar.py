@@ -10,6 +10,7 @@ Needs Python 3.8 or newer and the "ssh" program (built into Windows 10/11, Linux
     python tools/vimar.py status  <MONITOR_IP>    show what is running on the monitor
     python tools/vimar.py getkey  <MONITOR_IP>    read the video stream key from the running monitor (docs/get-stream-key.md)
     python tools/vimar.py keyguard <MONITOR_IP>   check the saved stream key and save the monitor's key state (docs/key-rotation.md)
+    python tools/vimar.py webhook-ids FILE...     give the two webhooks a secret, unguessable name in YOUR copies (docs/06-security.md)
 
 Run it from the top folder of this kit. Add -h to a command for its options.
 """
@@ -54,6 +55,9 @@ def ssh(host, command, stdin=None, capture=False, check=True, timeout=None):
     timeout: seconds; a command that takes longer stops the program with a message (never hangs silently)."""
     if not shutil.which("ssh"):
         die("the 'ssh' program was not found. Windows: Settings > System > Optional features > OpenSSH Client.")
+    if host not in _HOST_KEY_CHECKED:
+        _HOST_KEY_CHECKED.add(host)
+        confirm_host_key(host)
     try:
         r = subprocess.run(["ssh"] + SSH_OPTS + [target(host), command],
                            stdin=stdin if stdin is not None else subprocess.DEVNULL,
@@ -71,10 +75,46 @@ def ssh(host, command, stdin=None, capture=False, check=True, timeout=None):
     return r.returncode, (r.stdout if capture else b"")
 
 
+_HOST_KEY_CHECKED = set()
+
+
+def confirm_host_key(host):
+    """First contact with a monitor: show its SSH host key fingerprint and have it compared with the one the monitor
+    printed on its console (ram-ssh.sh, docs/02). Without this, ssh's accept-new would trust whatever answers first,
+    and install would then send the MQTT password to it. An address that is already in known_hosts is left to ssh."""
+    name = host.split("@")[-1]
+    if not (shutil.which("ssh-keyscan") and shutil.which("ssh-keygen")):
+        print("NOTE: ssh-keyscan/ssh-keygen not found: the monitor's SSH key cannot be shown for checking.")
+        return
+    known = Path.home() / ".ssh" / "known_hosts"
+    if known.is_file() and subprocess.run(["ssh-keygen", "-F", name, "-f", str(known)],
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
+        return
+    scan = subprocess.run(["ssh-keyscan", "-t", "ed25519", "-T", "8", name], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    keys = b"".join(ln + b"\n" for ln in scan.stdout.splitlines() if ln.strip() and not ln.startswith(b"#"))
+    if not keys:
+        return                                   # not reachable: ssh() will say so with the usual hints
+    info = subprocess.run(["ssh-keygen", "-lf", "-"], input=keys, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    parts = info.stdout.decode("ascii", "replace").split()
+    fp = parts[1] if len(parts) > 1 else "(cannot be shown)"
+    print("\nFirst connection to %s. Its SSH host key fingerprint is:\n\n    %s\n\n"
+          "The monitor printed the same value on its console ('Fingerprint: SHA256:...', end of step 3 in\n"
+          "docs/02-root-and-backup.md; after the permanent install: ssh-keygen -lf of its host key). If it is different,\n"
+          "something else is answering: stop." % (name, fp))
+    if not sys.stdin.isatty():
+        die("cannot ask here (no terminal). Connect once by hand, compare the fingerprint, then run this again:\n  ssh %s" % target(host))
+    if input("Type yes if it is the same: ").strip().lower() != "yes":
+        die("stopped: the fingerprint was not confirmed")
+    known.parent.mkdir(mode=0o700, exist_ok=True)
+    with open(known, "ab") as f:
+        f.write(keys)
+
+
 def upload(host, local, remote, mode):
     """Copy a local file to the monitor (written as <remote>.new first, then moved into place)."""
     with open(local, "rb") as f:
-        ssh(host, "cat > %s.new && chmod %s %s.new && mv %s.new %s" % (remote, mode, remote, remote, remote), stdin=f)
+        # umask 077: the .new file is private while it is written (bridge.conf holds the MQTT password)
+        ssh(host, "umask 077; cat > %s.new && chmod %s %s.new && mv %s.new %s" % (remote, mode, remote, remote, remote), stdin=f)
     _, out = ssh(host, "sha256sum %s" % remote, capture=True)
     if out[:64].decode("ascii", "replace") != sha256_file(local):
         die("%s did not arrive intact on the monitor" % remote)
@@ -117,12 +157,90 @@ def need(path, hint):
 DIST_HINT = "Unzip the ready-made programs from the Releases page into the 'dist' folder, or build them (docs/building.md)."
 
 
+def verify_dist(dist, names):
+    """Check the programs about to be sent to the monitor against dist/SHA256SUMS (written by build.sh and shipped in
+    the kit). It catches a damaged or half-copied dist folder and a program swapped on its own; it cannot prove the
+    kit itself is the real one: for that check the downloaded zip (docs/06-security.md)."""
+    sums = Path(dist) / "SHA256SUMS"
+    if not sums.is_file():
+        print("WARNING: %s is missing, so the programs in %s cannot be checked against the build." % (sums, dist))
+        return
+    expected = {}
+    for line in sums.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = re.fullmatch(r"([0-9a-fA-F]{64}) [ *](\S+)", line.strip())
+        if m:
+            expected[m.group(2)] = m.group(1).lower()
+    for name in names:
+        if name not in expected:
+            die("%s is not listed in %s. Use the dist folder of one kit or one build." % (name, sums))
+        if sha256_file(Path(dist) / name) != expected[name]:
+            die("%s does not match %s: the file is damaged or was replaced.\n"
+                "  Unpack the kit again (and check the zip, docs/06-security.md), or rebuild." % (Path(dist) / name, sums))
+
+
 # ----------------------------------------------------------------------------------------- serve
+SERVE_FILES = ("ram-ssh.sh", "dropbearmulti", "authorized_keys", "start.sh", "make-permanent.sh")
+
+
+def _sums(stage, names, algo):
+    return "\n".join("%s  %s" % (hashlib.new(algo, (stage / n).read_bytes()).hexdigest(), n) for n in names)
+
+
+def stage_recovery_files(stage, multi, pubkey_line, ssh_dir):
+    """Put the files the monitor will fetch into `stage`. ram-ssh.sh gets the checksums of all the others written
+    into it, so that the ONE hash typed on the serial console (see cmd_serve) covers every file that follows.
+    Returns (sha256, md5) of the staged ram-ssh.sh."""
+    shutil.copy(multi, stage / "dropbearmulti")
+    (stage / "authorized_keys").write_bytes(pubkey_line.encode() + b"\n")
+    for name in ("start.sh", "make-permanent.sh"):
+        (stage / name).write_bytes(unix_text(need(Path(ssh_dir) / name, "The kit is incomplete.")))
+    others = [n for n in SERVE_FILES if n != "ram-ssh.sh"]
+    script = unix_text(need(Path(ssh_dir) / "ram-ssh.sh", "The kit is incomplete.")).decode("utf-8")
+    for marker in ("@SUMS_SHA256@", "@SUMS_MD5@"):
+        if script.count(marker) != 1:
+            die("ram-ssh.sh does not contain the placeholder %s exactly once (kit damaged?)" % marker)
+    script = script.replace("@SUMS_SHA256@", _sums(stage, others, "sha256")).replace("@SUMS_MD5@", _sums(stage, others, "md5"))
+    (stage / "ram-ssh.sh").write_bytes(script.encode("utf-8"))
+    return (hashlib.sha256(script.encode("utf-8")).hexdigest(), hashlib.md5(script.encode("utf-8")).hexdigest())
+
+
+def make_serve_handler(stage, allowed_client=None):
+    """HTTP handler that serves exactly the staged files (no directory listing, no other path), and only to
+    `allowed_client` (the monitor's address) when given."""
+    allowed = {"/" + n for n in SERVE_FILES}
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, directory=str(stage), **kwargs)
+
+        def _permitted(self):
+            if allowed_client and self.client_address[0] != allowed_client:
+                self.log_message("REFUSED: %s is not the monitor (%s). If the monitor really connects from "
+                                 "another address, start with --any-client.", self.client_address[0], allowed_client)
+                self.send_error(403)
+                return False
+            if self.path.split("?", 1)[0] not in allowed:
+                self.send_error(404)
+                return False
+            return True
+
+        def do_GET(self):
+            if self._permitted():
+                super().do_GET()
+
+        def do_HEAD(self):
+            if self._permitted():
+                super().do_HEAD()
+
+    return Handler
+
+
 def cmd_serve(a):
     dist = Path(a.dist)
     multi = need(dist / "dropbearmulti", DIST_HINT)
     if not is_arm_program(multi):
         die("%s is not a program for the monitor (ARM)" % multi)
+    verify_dist(dist, ["dropbearmulti"])
     key = Path(a.key).expanduser()
     if not key.is_file():
         die("your SSH key %s does not exist yet. Create it first:\n  ssh-keygen -t ed25519\n"
@@ -131,36 +249,43 @@ def cmd_serve(a):
     if len(pub) != 1 or not pub[0].startswith("ssh-"):
         die("%s is not a public SSH key (it must be the .pub file)" % key)
 
-    stage = Path(tempfile.mkdtemp(prefix="vimar-serve-"))
-    shutil.copy(multi, stage / "dropbearmulti")
-    (stage / "authorized_keys").write_bytes(pub[0].encode() + b"\n")
-    for name in ("start.sh", "ram-ssh.sh", "make-permanent.sh"):
-        (stage / name).write_bytes(unix_text(need(TOP / "on-device" / "ssh" / name, "The kit is incomplete.")))
+    ip = a.bind
+    if not ip:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect((a.monitor, 9))
+            ip = s.getsockname()[0]
+        except OSError:
+            ip = None
+        finally:
+            s.close()
+        if not ip or ipaddress.ip_address(ip) not in ipaddress.ip_network(a.monitor + "/24", strict=False):
+            die("this PC does not seem to be connected to the monitor's Wi-Fi (its address there is %s, the monitor is %s).\n"
+                "  Join the monitor's Wi-Fi first, then start this command again.\n"
+                "  (The files are offered only on the address this PC has on the monitor's network, never on all\n"
+                "  interfaces. If your setup is unusual, give that address with --bind.)" % (ip or "unknown", a.monitor))
 
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    stage = Path(tempfile.mkdtemp(prefix="vimar-serve-"))    # mkdtemp: private to this user (mode 700)
+    sha, md5 = stage_recovery_files(stage, multi, pub[0], TOP / "on-device" / "ssh")
+    handler = make_serve_handler(stage, None if a.any_client else a.monitor)
     try:
-        s.connect((a.monitor, 9))
-        ip = s.getsockname()[0]
-    except OSError:
-        ip = "?"
-    finally:
-        s.close()
-    if ip == "?" or ipaddress.ip_address(ip) not in ipaddress.ip_network(a.monitor + "/24", strict=False):
-        print("\nWARNING: this PC does not seem to be connected to the monitor's Wi-Fi (its address here is %s,\n"
-              "the monitor is %s). Join the monitor's Wi-Fi first, then start this command again." % (ip, a.monitor))
-        ip = "<PC-IP>"
-
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(stage))
-    try:
-        httpd = http.server.ThreadingHTTPServer(("0.0.0.0", a.port), handler)
+        httpd = http.server.ThreadingHTTPServer((ip, a.port), handler)
     except OSError as e:
-        die("cannot open port %d (%s). Is this command already running in another window?" % (a.port, e))
+        shutil.rmtree(stage, ignore_errors=True)
+        die("cannot open %s:%d (%s). Is this command already running in another window?" % (ip, a.port, e))
     extra = "" if a.port == 8000 else " %d" % a.port
-    print("\nOffering the SSH server and your key (%s) to the monitor." % key.name)
-    print("Windows: if the firewall asks, allow Python on PRIVATE and PUBLIC networks.\n")
-    print("Now type this ONE line on the monitor (serial console), then press Enter:\n")
-    print("    wget -O /tmp/r.sh http://%s:%d/ram-ssh.sh && sh /tmp/r.sh %s%s\n" % (ip, a.port, ip, extra))
-    print("Each file the monitor fetches is listed below. When the monitor prints 'OK', press Ctrl+C here.\n", flush=True)
+    get = "wget -O /tmp/r.sh http://%s:%d/ram-ssh.sh" % (ip, a.port)
+    run = "sh /tmp/r.sh %s%s" % (ip, extra)
+    print("\nOffering the SSH server and your key (%s) to the monitor on %s:%d, to the monitor only." % (key.name, ip, a.port))
+    print("Windows: if the firewall asks, allow Python on this network (Windows calls the monitor's Wi-Fi 'public' by\n"
+          "default; that is fine, the files are only offered to the monitor's address while this command runs).\n")
+    print("Now type this ONE line on the monitor (serial console), then press Enter. The part in the middle checks the")
+    print("script before it runs; the script then checks every other file it downloads:\n")
+    print('    %s && echo "%s  /tmp/r.sh" | sha256sum -c - && %s\n' % (get, sha, run))
+    print("If the monitor says 'sha256sum: not found', use this line instead:\n")
+    print('    %s && echo "%s  /tmp/r.sh" | md5sum -c - && %s\n' % (get, md5, run))
+    print("If it prints 'FAILED' or 'did NOT match', do not go on. Each file the monitor fetches is listed below.")
+    print("When the monitor prints 'OK', press Ctrl+C here.\n", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
@@ -256,11 +381,16 @@ def cmd_install(a):
     dist = Path(a.dist)
     work = Path(a.work)
     work.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(work, 0o700)               # copies of the monitor's firmware and of bridge.conf pass through here
+    except OSError:
+        pass
 
     step("checking the files on this PC")
     for name in ("vimarbridge", "vimaraudio", "vimarlog"):
         if not is_arm_program(need(dist / name, DIST_HINT)):
             die("%s is not a program for the monitor (ARM)" % (dist / name))
+    verify_dist(dist, ["vimarbridge", "vimaraudio", "vimarlog"])
     boot = need(TOP / "on-device" / "boot.sh", "The kit is incomplete.")
     conf_path = need(a.conf, "Copy on-device/bridge.conf.example to bridge.conf and fill in your values (docs/03-on-device.md).")
     conf = read_conf(conf_path)
@@ -412,7 +542,13 @@ def write_credentials(out, stream_key, auth_code):
     import json
     data = {"stream_key": stream_key, "auth_code": auth_code}
     tmp = out + ".new"
-    with open(tmp, "w", encoding="utf-8") as f:
+    try:
+        os.unlink(tmp)                      # never reuse an older file: it may have looser permissions
+    except FileNotFoundError:
+        pass
+    # created private (600) from the first byte; on Windows the mode is ignored and the user profile's ACL applies
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
         f.write("\n")
     os.replace(tmp, out)
@@ -539,6 +675,7 @@ def _getkey(a, glog):
     import json
     host = a.monitor
     vg = need(Path(a.dist) / "vgetkey", DIST_HINT)
+    verify_dist(a.dist, ["vgetkey"])
     if not is_arm_program(vg):
         die("%s is not a program for the monitor (ARM)" % vg)
 
@@ -750,6 +887,56 @@ def cmd_status(a):
           "      key guard: saved=yes match=yes and synctime well in the future (docs/key-rotation.md)" % REMOTE)
 
 
+# ------------------------------------------------------------------------------------ webhook ids
+WEBHOOK_RE = re.compile(r"(?<![A-Za-z0-9_])(vimar_k40955_(?:swipe|log))(?:_([0-9a-f]{32}))?(?![A-Za-z0-9_])")
+
+
+def apply_webhook_ids(texts, rotate=False, token=lambda: __import__("secrets").token_hex(16)):
+    """Give vimar_k40955_swipe and vimar_k40955_log a random suffix in every text. `texts` is {name: text}.
+    A suffix that is already there is kept (so the package and go2rtc.yaml stay in step) unless rotate=True.
+    Returns ({name: new text}, {webhook: suffix}). Raises ValueError if the copies disagree."""
+    found = {}
+    for name, text in texts.items():
+        for m in WEBHOOK_RE.finditer(text):
+            if m.group(2):
+                if found.setdefault(m.group(1), m.group(2)) != m.group(2):
+                    raise ValueError("%s: %s has a different suffix than in another file" % (name, m.group(1)))
+    suffix = {k: (token() if rotate or k not in found else found[k]) for k in ("vimar_k40955_swipe", "vimar_k40955_log")}
+    out = {name: WEBHOOK_RE.sub(lambda m: "%s_%s" % (m.group(1), suffix[m.group(1)]), text) for name, text in texts.items()}
+    return out, suffix
+
+
+def cmd_webhook_ids(a):
+    paths = [Path(f) for f in a.files]
+    for f in paths:
+        if not f.is_file():
+            die("%s does not exist" % f)
+    texts = {str(f): f.read_text(encoding="utf-8") for f in paths}
+    try:
+        new, suffix = apply_webhook_ids(texts, a.rotate)
+    except ValueError as e:
+        die("%s\n  Use --rotate to give all files a new suffix." % e)
+    changed = 0
+    for f in paths:
+        if new[str(f)] != texts[str(f)]:
+            tmp = f.with_name(f.name + ".new")
+            tmp.write_text(new[str(f)], encoding="utf-8", newline="")
+            try:
+                shutil.copymode(f, tmp)
+            except OSError:
+                pass
+            os.replace(tmp, f)
+            changed += 1
+            print("updated  %s" % f)
+        else:
+            print("already  %s" % f)
+    for k, v in suffix.items():
+        print("%s -> %s_%s" % (k, k, v))
+    if changed:
+        print("\nNow restart Home Assistant (package) and go2rtc (go2rtc.yaml), and keep the files in step.\n"
+              "The names are secrets: do not post them in an issue or a forum.")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd")
@@ -759,6 +946,8 @@ def main():
     s.add_argument("--port", type=int, default=8000)
     s.add_argument("--dist", default=str(TOP / "dist"), help="folder with dropbearmulti (default: dist)")
     s.add_argument("--key", default="~/.ssh/id_ed25519.pub", help="your public SSH key (default %(default)s)")
+    s.add_argument("--bind", help="this PC's address on the monitor's network (default: detected; the files are never offered on all interfaces)")
+    s.add_argument("--any-client", action="store_true", help="serve any computer, not only the monitor's address (only if the monitor connects from another address)")
     s.set_defaults(fn=cmd_serve)
 
     s = sub.add_parser("backup", help="copy the monitor's flash to this PC and verify it")
@@ -798,6 +987,11 @@ def main():
     s.add_argument("--creds", default="stream_credentials.json", help="the stream_credentials.json Home Assistant uses (default: %(default)s)")
     s.add_argument("--force", action="store_true", help="save the state even if the key test fails or cannot run")
     s.set_defaults(fn=cmd_keyguard)
+
+    s = sub.add_parser("webhook-ids", help="give the two webhooks a secret name in your copies of the package and go2rtc.yaml")
+    s.add_argument("files", nargs="+", help="your copies, e.g. /config/packages/vimar_doorbell.yaml /config/go2rtc.yaml")
+    s.add_argument("--rotate", action="store_true", help="replace an existing secret name by a new one")
+    s.set_defaults(fn=cmd_webhook_ids)
 
     s = sub.add_parser("status", help="show what is running on the monitor")
     s.add_argument("monitor")

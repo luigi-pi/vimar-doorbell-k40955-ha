@@ -6,9 +6,15 @@
 #
 #     sh ram-ssh.sh <PC-IP>
 #
-# It downloads the SSH server and your public key from the PC into /tmp/ssh, creates the device
-# nodes of the flash partitions (needed for the backup) and starts the server. A reboot removes
-# all of it.
+# It downloads the SSH server and your public key from the PC into /tmp/ssh, CHECKS every file against the
+# checksums below, creates the device nodes of the flash partitions (needed for the backup) and starts the
+# server. A reboot removes all of it.
+#
+# The two lines below are filled in by "vimar.py serve" for each run; vimar.py also prints the hash of THIS file
+# for you to check on the console before it runs (docs/02-root-and-backup.md). A copy that "serve" did not
+# prepare refuses to run: it would install files nobody checked, as root.
+SUMS_SHA256='@SUMS_SHA256@'
+SUMS_MD5='@SUMS_MD5@'
 PC=$1
 PORT=${2:-8000}
 D=/tmp/ssh
@@ -16,6 +22,9 @@ D=/tmp/ssh
 fail() { echo; echo "FAILED: $*"; exit 1; }
 
 [ -n "$PC" ] || fail "usage: sh ram-ssh.sh <PC-IP>"
+case "$SUMS_SHA256$SUMS_MD5" in
+*@SUMS_*) fail "this copy of ram-ssh.sh was not prepared by 'vimar.py serve' (no checksums inside). Use the line that serve prints." ;;
+esac
 grep -q ' /tmp tmpfs ' /proc/mounts || fail "/tmp is not a RAM disk - paste the whole block of the guide first"
 mkdir -p $D && cd $D || fail "cannot create $D"
 
@@ -24,6 +33,17 @@ for f in dropbearmulti authorized_keys start.sh make-permanent.sh; do
     rm -f $f
     wget -q -O $f "http://$PC:$PORT/$f" || { rm -f $f; fail "cannot download $f - is 'vimar.py serve' running on the PC, and is the PC on the monitor's Wi-Fi?"; }
 done
+# Check everything that came over the network BEFORE any of it is made executable or run.
+if command -v sha256sum >/dev/null 2>&1; then SUM=sha256sum; LIST=$SUMS_SHA256
+elif command -v md5sum >/dev/null 2>&1; then SUM=md5sum; LIST=$SUMS_MD5
+else fail "this shell has neither sha256sum nor md5sum, so the downloads cannot be checked"
+fi
+printf '%s\n' "$LIST" > SUMS
+if ! $SUM -c SUMS >/dev/null 2>&1; then
+    rm -f dropbearmulti authorized_keys start.sh make-permanent.sh SUMS
+    fail "the downloaded files did NOT match the checksums ($SUM). Something other than your PC answered, or the transfer was damaged. Nothing was started."
+fi
+echo "    all files match their checksums ($SUM)"
 grep -q '^ssh-' authorized_keys || fail "authorized_keys is not an SSH public key"
 chmod 755 dropbearmulti start.sh make-permanent.sh
 chmod 600 authorized_keys
@@ -34,6 +54,9 @@ echo "2/4 creating the host key ..."
 if [ ! -f $D/dropbear_ed25519_host_key ]; then
     ./dropbearkey -t ed25519 -f $D/dropbear_ed25519_host_key >/dev/null 2>&1 || fail "dropbearkey did not run (wrong or damaged dropbearmulti?)"
 fi
+
+# The PC checks this the first time it connects (vimar.py backup): compare it with the line printed here.
+./dropbearkey -y -f $D/dropbear_ed25519_host_key 2>/dev/null | grep -i fingerprint
 
 echo "3/4 creating the flash device nodes (read only use, for the backup) ..."
 while read -r dev rest; do

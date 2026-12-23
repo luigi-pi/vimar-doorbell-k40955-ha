@@ -120,28 +120,40 @@ python tools\vimar.py serve
 python3 tools/vimar.py serve
 ```
 
-> Windows: if the firewall asks, allow Python on **private and public** networks.
+> Windows: if the firewall asks, allow Python on this network. Windows treats the monitor's Wi‑Fi as *public*
+> by default; that is fine, because the command offers its files **only to the monitor's address** (and only on the
+> PC's address on the monitor's Wi‑Fi, not on your other networks) for as long as it runs.
 
 The command prints **one line starting with `wget`**. Type (or paste) exactly that line on the monitor
-and press Enter. It looks like this:
+and press Enter. It looks like this (your address and hash differ):
 
 ```sh
-wget -O /tmp/r.sh http://192.168.111.100:8000/ram-ssh.sh && sh /tmp/r.sh 192.168.111.100
+wget -O /tmp/r.sh http://192.168.111.100:8000/ram-ssh.sh && echo "3f1c…e9a2  /tmp/r.sh" | sha256sum -c - && sh /tmp/r.sh 192.168.111.100
 ```
 
-Wait until the monitor prints:
+The middle part checks the downloaded script against a hash that only your PC knows, **before** the script runs
+(it runs as root on the monitor). The script then checks every other file it downloads (SSH server, your key,
+start scripts) against checksums that are written inside it. Nothing is started if one of them does not match; the
+monitor prints `FAILED` / `did NOT match`. Do not go on in that case: something other than your PC answered.
+
+> If the monitor answers `sha256sum: not found`, use the second line that `serve` prints; it is the same
+> with `md5sum`.
+
+Wait until the monitor prints the `Fingerprint: SHA256:…` line and then:
 
 ```
 OK - temporary SSH server running (RAM only, nothing written to flash).
 ```
 
-Then stop the command on the PC with `Ctrl+C` and try the login from the PC:
+Note the fingerprint. Then stop the command on the PC with `Ctrl+C` and try the login from the PC:
 
 ```
 ssh root@192.168.111.1
 ```
 
-The first time it asks *"Are you sure you want to continue connecting"* — type `yes`. You are logged
+The first time, ssh shows *"ED25519 key fingerprint is SHA256:…"* and asks *"Are you sure you want to continue
+connecting"*. **Compare that fingerprint with the one the monitor printed.** Type `yes` only if they are the same.
+(`vimar.py` does the same check for you the first time it connects to an address, and keeps the key.) You are logged
 in when the prompt changes; type `id` (it answers `uid=0(root)`), then `exit`.
 
 From here on you do not need to type on the serial terminal any more. Leave it connected.
@@ -218,7 +230,9 @@ line, and the recovery mode of step 1 does not depend on it.
 | Step 1: no `I.mx6.UL#` prompt | Your typing does not reach the monitor: see the table at the end of [step 1](01-serial-console.md). Keep Enter pressed *before* switching on. |
 | Step 1: `bootm` prints nothing more | Switch the monitor off and on (it starts normally) and repeat step 1, checking every character of the three lines. |
 | Step 2: a line answers *"File exists"* or *"Device or resource busy"* | You entered it twice — harmless, go on. |
-| Step 3: `wget: can't connect` / nothing happens | The PC is not on the monitor's Wi‑Fi, `vimar.py serve` is not running, or the Windows firewall blocks Python (*Windows Security → Firewall → Allow an app → Python*: tick *Public*). |
+| Step 3: `wget: can't connect` / nothing happens | The PC is not on the monitor's Wi‑Fi, `vimar.py serve` is not running, or the Windows firewall blocks Python (*Windows Security → Firewall → Allow an app → Python*: tick *Public*). `serve` refuses to start when the PC has no address on the monitor's Wi‑Fi: join it first. |
+| Step 3: `sha256sum: bad` / `FAILED` / `did NOT match` | The script or a file did not arrive as the PC offers it. Stop `serve`, run it again and type the **new** line it prints (the hash changes with every run). If it keeps failing, do not go on and [open an issue](https://github.com/luigi-pi/vimar-doorbell-k40955-ha/issues). |
+| Step 3: `serve` shows `REFUSED: ... is not the monitor` | A computer other than the monitor asked for the files (or the monitor connects from another address: start with `--any-client`). |
 | Step 3: `Permission denied (publickey)` | The key on the monitor is not the key of this PC. Run `vimar.py serve` and the `wget` line again. |
 | Step 3: `REMOTE HOST IDENTIFICATION HAS CHANGED` | You repeated step 3 after a restart. Run `ssh-keygen -R 192.168.111.1` and log in again. |
 | Step 4: the two readings differ | Run the backup again. Do not continue to step 5 without a verified backup. |

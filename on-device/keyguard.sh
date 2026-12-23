@@ -126,7 +126,7 @@ kg_apply() {
     tmp=$INI.kg
     if [ "$rotated" = 1 ]; then
         say WARNING "the monitor changed its stream key since the saved state (SyncTime had passed while a stock mainapp ran): restoring the saved key"
-        cp -p "$INI" "$D/ini.rotated" 2>/dev/null && say INFO "the changed file is kept as $D/ini.rotated"
+        cp -p "$INI" "$D/ini.rotated" 2>/dev/null && chmod 600 "$D/ini.rotated" && say INFO "the changed file is kept as $D/ini.rotated"
         kg_rewrite merge "$GOOD" "$INI" "$newst" > "$tmp"
     else
         say WARNING "SyncTime ($st) is overdue or less than 2 days ahead: moving it to $newst"
@@ -156,7 +156,7 @@ kg_apply() {
 
 kg_snapshot() {
     [ -f "$INI" ] || { say ERROR "$INI not found"; return 1; }
-    cp -p "$INI" "$GOOD.new" && mv "$GOOD.new" "$GOOD" && sync || { say ERROR "could not write $GOOD"; return 1; }
+    cp -p "$INI" "$GOOD.new" && chmod 600 "$GOOD.new" && mv "$GOOD.new" "$GOOD" && sync || { say ERROR "could not write $GOOD"; return 1; }
     say INFO "saved the current key state as $GOOD (SyncTime $(kg_get "$INI" SyncTime))"
 }
 
