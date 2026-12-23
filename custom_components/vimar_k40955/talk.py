@@ -21,12 +21,15 @@ Command line, for testing without Home Assistant (the call audio must already be
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import os
 import random
 import re
 import shutil
 import struct
+from collections.abc import Callable
+from urllib.parse import urlsplit
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,12 +45,72 @@ class TalkError(Exception):
     """Something went wrong; the text says what and is meant to be read by the user."""
 
 
+def validate_media(media: str, allowed_path: Callable[[str], bool], allowed_url: Callable[[str], bool]) -> str:
+    """Return `media` if the service may hand it to ffmpeg, else raise TalkError.
+
+    ffmpeg opens whatever it is given, and not only files: `concat:`, `subfile`, `pipe:`, `tcp://` and playlist
+    entries are all "inputs". So the service accepts exactly two shapes and nothing else:
+      * an absolute file path that Home Assistant allows (allowlist_external_dirs), or
+      * an http(s) URL that Home Assistant allows (allowlist_external_urls).
+    `allowed_path` and `allowed_url` are hass.config.is_allowed_path / is_allowed_external_url.
+    """
+    media = media.strip()
+    if not media or any(c in media for c in "\x00\r\n"):
+        raise TalkError("media is empty or contains control characters")
+    if "://" in media:
+        parts = urlsplit(media)
+        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+            raise TalkError("media URLs must be http:// or https:// (use a plain path for a file)")
+        if not allowed_url(media):
+            raise TalkError(f"{media} is not allowed: add its address to allowlist_external_urls "
+                            "(homeassistant: in configuration.yaml)")
+        return media
+    if media.startswith("/"):
+        if not allowed_path(media):
+            raise TalkError(f"{media} is not allowed: add its folder to allowlist_external_dirs")
+        return media
+    raise TalkError("media must be an absolute file path or an http(s) URL")
+
+
+def validate_host(call_host: str | None, configured: str | None) -> str:
+    """The monitor address to talk to. The IP set in the integration options always wins: a call may not send the
+    RTSP client to any other machine. Without a configured IP the call must name a private LAN IPv4/IPv6 address
+    (not a hostname, not loopback/link-local/multicast/unspecified)."""
+    call_host = (call_host or "").strip()
+    configured = (configured or "").strip()
+    if configured:
+        if call_host and call_host != configured:
+            raise TalkError(f"host {call_host} differs from the monitor IP set in the integration options")
+        return configured
+    if not call_host:
+        raise TalkError("set the monitor IP (integration options or field host)")
+    try:
+        ip = ipaddress.ip_address(call_host)
+    except ValueError:
+        raise TalkError("host must be an IP address (or set the monitor IP in the integration options)") from None
+    if not ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+        raise TalkError(f"host {call_host} is not a private LAN address")
+    return call_host
+
+
+def _protocol_whitelist(source: str | bytes) -> str:
+    """The ffmpeg protocols an input may use, and only those: a playlist or container must not be able to open
+    anything else (a local playlist must not fetch URLs, a remote one must not read local files, nothing opens
+    sockets or pipes it was not asked for)."""
+    if isinstance(source, bytes):
+        return "pipe"
+    if source.lower().startswith(("http://", "https://")):
+        return "http,https,tcp,tls,crypto"
+    return "file,crypto"
+
+
 async def to_pcma(source: str | bytes, volume: float = 1.0, ffmpeg: str | None = None) -> bytes:
     """Convert any audio (a file path, a URL, or the bytes of a file) to raw A-law 8 kHz mono with ffmpeg."""
     binary = ffmpeg or shutil.which("ffmpeg")
     if not binary:
         raise TalkError("ffmpeg not found: install it or pass its path")
     cmd = [binary, "-nostdin" if isinstance(source, str) else "-hide_banner", "-loglevel", "error",
+           "-protocol_whitelist", _protocol_whitelist(source),
            "-i", source if isinstance(source, str) else "pipe:0",
            "-vn", "-ac", "1", "-ar", "8000"]
     if volume != 1.0:

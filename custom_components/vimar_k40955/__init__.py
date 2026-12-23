@@ -38,7 +38,7 @@ CALL_OWNER = "input_text.vimar_call_owner"                  # optional entity of
 SAY_SCHEMA = vol.All(
     vol.Schema({
         vol.Exclusive("message", "source"): cv.string,
-        vol.Exclusive("media", "source"): cv.string,         # a file path (allowed by allowlist_external_dirs) or a URL
+        vol.Exclusive("media", "source"): cv.string,         # absolute path (allowlist_external_dirs) or http(s) URL (allowlist_external_urls)
         vol.Optional("tts_entity_id"): cv.entity_id,
         vol.Optional("language"): cv.string,
         vol.Optional("volume", default=1.0): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=10)),
@@ -99,9 +99,7 @@ async def _audio_bytes(hass: HomeAssistant, d: dict) -> bytes:
                 hass, d["message"], engine=d.get("tts_entity_id"), language=d.get("language"))
             _, raw = await tts.async_get_media_source_audio(hass, media_id)
             return await talk.to_pcma(raw, d["volume"])
-        media = d["media"]
-        if "://" not in media and not hass.config.is_allowed_path(media):
-            raise HomeAssistantError(f"{media} is not allowed: add its folder to allowlist_external_dirs")
+        media = talk.validate_media(d["media"], hass.config.is_allowed_path, hass.config.is_allowed_external_url)
         return await talk.to_pcma(media, d["volume"])
     except talk.TalkError as err:
         raise HomeAssistantError(str(err)) from err
@@ -109,9 +107,10 @@ async def _audio_bytes(hass: HomeAssistant, d: dict) -> bytes:
 
 async def _say(hass: HomeAssistant, call: ServiceCall) -> None:
     d = hass.data[DOMAIN]
-    host = call.data.get(CONF_HOST) or d["host"]
-    if not host:
-        raise HomeAssistantError("vimar_k40955.say: set the monitor IP (integration options or field host)")
+    try:
+        host = talk.validate_host(call.data.get(CONF_HOST), d["host"])
+    except talk.TalkError as err:
+        raise HomeAssistantError(f"vimar_k40955.say: {err}") from err
     if d["lock"].locked():
         raise HomeAssistantError("vimar_k40955.say: another announcement is playing")
     async with d["lock"]:

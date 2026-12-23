@@ -18,7 +18,9 @@ say:
       selector: {text: {}}
     media:
       name: Audio file or URL
-      description: Instead of text. Any format ffmpeg reads. A local path must be in allowlist_external_dirs.
+      description: >-
+        Instead of text. Any format ffmpeg reads. An absolute path must be in allowlist_external_dirs, an http(s) URL
+        must start with an entry of allowlist_external_urls. Nothing else is accepted.
       example: /config/www/gong.mp3
       selector: {text: {}}
     volume:
@@ -33,5 +35,7 @@ say:
       selector: {number: {min: 0, max: 6, step: 0.5}}
     host:
       name: Monitor IP
-      description: Only if not set in the integration options.
+      description: >-
+        Only if not set in the integration options (then it must be a private LAN IP address). A call whose host
+        differs from the configured monitor IP is refused.
       selector: {text: {}}

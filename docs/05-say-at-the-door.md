@@ -21,7 +21,8 @@ package), so the ring/answer automations and the "phone screen off" hang-up leav
    (or give `host:` in every call).
 3. Needs: the MQTT package of step 4 (call-state sensor), `ffmpeg` in Home Assistant (included in HA OS / Container),
    a text-to-speech integration if you use `message` (Piper, Google, ...). For `media:` with a local file, put its
-   folder in `allowlist_external_dirs`.
+   folder in `allowlist_external_dirs`; for a URL, put its address in `allowlist_external_urls` (both under
+   `homeassistant:` in `configuration.yaml`, see [06](06-security.md#the-say-action)).
 
 ## Use
 ```yaml
@@ -33,7 +34,8 @@ data:
   volume: 1.0               # optional
   lead_in: 2                # optional, seconds of silence before the sound
 ```
-`media: /config/www/gong.mp3` or `media: http://...` instead of `message` plays a file. Developer tools → Actions is the
+`media: /config/www/gong.mp3` or `media: http://homeassistant.local:8123/local/gong.mp3` instead of `message` plays a
+file (an absolute path or an `http(s)` URL; nothing else is accepted, and both must be on the allow lists above). Developer tools → Actions is the
 easiest first test. The action returns when the sound is over (up to 100 s; the bridge ends remote calls at 120 s).
 
 ## Limits (by design)
