@@ -12,7 +12,7 @@ trust the devices on your network.
 | What | Risk if left as it was | What to do | |
 |---|---|---|---|
 | go2rtc web API (1984) and RTSP (8554) | any device on the network sees the video without a password, and can **run commands** on the Home Assistant machine (the API can add `exec:` streams) | [go2rtc](#go2rtc) | **Must** |
-| The monitor's MQTT login | it can by default read and write **every** topic, including the ones that open the gate | [Broker login](#broker-login) | **Must** |
+| The monitor's MQTT login | it can by default read and write **every** topic, including the ones that open the gate | [Broker login](#broker-login) | Optional, check that it works |
 | Webhook names | a LAN device can post fake "swipe" and log events | [Webhooks](#webhooks) | Should |
 | `vimar_k40955.say` | a Home Assistant user can make `ffmpeg` read any file or URL | updated: [say action](#the-say-action) | done by updating |
 | Commands replayed by the broker | a stored (retained) "open gate" is executed again after every reconnect | updated: [Retained commands](#retained-commands) | done by updating (needs the new `vimarbridge`) |
@@ -77,6 +77,13 @@ The monitor logs in to the Home Assistant MQTT broker with a Home Assistant user
 certificate (it is pinned). That protects the link. It does not limit what the login may do, and the password is
 stored on the monitor. Treat the monitor like any small device that could be taken apart or hacked: give its login
 only the rights the bridge needs.
+
+> **Does it work on your broker? Test it before you rely on it.** The rules below are tested against a stock
+> Mosquitto (`tests/test_broker_acl.sh`). On the Home Assistant Mosquitto add-on (2.1.2) they were **not enforced for a
+> login that is a Home Assistant user**: the add-on's own login plugin approved the publish, and the login could read
+> every topic. A *local* login (add-on option `logins:`) has not been tried. Use the check at the end of this
+> section; if it does not print `Not authorized`, the list does nothing on your broker, so take it out again and rely
+> on the other measures on this page.
 
 With the Mosquitto add-on this is an access list. [`mosquitto-accesscontrollist.example`](../home-assistant/mosquitto-accesscontrollist.example)
 contains the exact rules (the file explains each step). They give the monitor's user:

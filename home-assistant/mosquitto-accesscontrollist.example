@@ -3,6 +3,9 @@
 #     acl_file /share/mosquitto/accesscontrollist
 # and set  customize: {active: true, folder: mosquitto}  in the add-on configuration, then restart the add-on.
 #
+# CHECK THAT IT WORKS: on the Home Assistant Mosquitto add-on (2.1.2) this list was NOT enforced for a login that is a
+# Home Assistant user (docs/06-security.md, "Broker login"). Test it as shown there; if it does not refuse, remove it.
+#
 # WARNING: once an ACL is active EVERY login is checked against it. A user that has no block below can neither
 # publish nor subscribe. Add a block for each MQTT user you have (other devices, Zigbee2MQTT, ESPHome, ...), BEFORE you
 # restart the add-on. List them in Settings -> People -> Users and in the add-on's "logins".

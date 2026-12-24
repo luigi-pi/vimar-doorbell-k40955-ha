@@ -99,7 +99,7 @@ must print **1** (`0` means the old program is still there: repeat step 3 with t
    Restart Home Assistant. Both files get the same random suffix, and nothing else in them changes.
 4. **`say` action.** If you use `media:`: add the folders to `allowlist_external_dirs` and the URL prefixes to
    `allowlist_external_urls` in `configuration.yaml`, restart.
-5. **Broker access list (recommended).** Follow the steps at the top of
+5. **Broker access list (optional; on the Home Assistant add-on it did not take effect for Home Assistant users, see [06](06-security.md#broker-login)).** Follow the steps at the top of
    [`mosquitto-accesscontrollist.example`](../home-assistant/mosquitto-accesscontrollist.example). Write the blocks
    for **all** your MQTT users first. Then restart the Mosquitto add-on and check that your other devices still work.
 
@@ -139,7 +139,7 @@ mosquitto_pub -h <HA_IP> -p 1883 -u <ha user> -P '<password>' -r -n -t vimar/k40
 
 A normal press of the buttons in Home Assistant (not retained) must still work: press *Hang up* during a call.
 
-**c) The access list** (if you did 5.5): the monitor's own login must not be able to press a button:
+**c) The access list** (if you did 5.5): the monitor's own login must not be able to press a button. If nothing is printed, the list is not enforced: take it out again.
 
 ```sh
 mosquitto_pub -h <HA_IP> -p 8883 --cafile broker.pem --insecure -u vimar -P '<password>' -V mqttv5 -q 1 \

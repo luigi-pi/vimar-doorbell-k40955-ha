@@ -27,8 +27,8 @@ The bridge talks to the MQTT broker of your Home Assistant over an encrypted con
    password of its own. Note both. Use this login **only** on the monitor: it is stored in the monitor's flash
    (`bridge.conf`), and by default a broker login may read and write every topic, including the ones that open the
    gate. Step 2a limits it.
-   - **2a. Limit that user to the doorbell's own topics (recommended).** With the Mosquitto add‑on this is a short
-     access list; the bridge can then only listen to its own commands and publish its own state. Take
+   - **2a. Limit that user to the doorbell's own topics (optional, and check that it works on your broker).** With the
+     Mosquitto add‑on this is a short access list; the bridge can then only listen to its own commands and publish its own state. Take
      [`home-assistant/mosquitto-accesscontrollist.example`](../home-assistant/mosquitto-accesscontrollist.example),
      follow the steps at its top and read the warning there first: once an access list is on, **every** MQTT user
      needs a block in it. How to check it works, and what it does not protect against:
