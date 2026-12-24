@@ -125,7 +125,7 @@ A command is an action, not a state. If a "PRESS" is ever published **retained**
 to the bridge again on every reconnect, which would repeat it over and over. The new `vimarbridge` ignores any
 command that arrives with the retain flag (and logs `ignored retained command …`); the log-level setting, which is a
 state, still works retained. This needs the updated program on the monitor:
-[update guide](update-security-hardening.md). Until then, never publish the buttons with `retain: true`
+[update guide](updates/update-security-hardening.md). Until then, never publish the buttons with `retain: true`
 (the package does not).
 
 ## Webhooks

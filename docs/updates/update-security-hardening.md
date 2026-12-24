@@ -1,7 +1,7 @@
 # Update: security hardening
 
 **Who needs this.** Everyone who already runs the kit. The update closes the points of
-[06 — Security](06-security.md). Part of it is code (a new `vimarbridge` and `vimaraudio` on the monitor, a new HACS
+[06 — Security](../06-security.md). Part of it is code (a new `vimarbridge` and `vimaraudio` on the monitor, a new HACS
 package, a new `tools/vimar.py`), part is settings that only you can change (go2rtc, the broker's access list,
 secret webhook names).
 
@@ -19,7 +19,7 @@ secret webhook names).
 | HACS package, `vimar_k40955.say` | `media:` URLs must be on `allowlist_external_urls`, paths on `allowlist_external_dirs`; the `host:` field cannot point the client at another machine |
 | `tools/vimar.py` | checks `dist` against `dist/SHA256SUMS`; `serve` binds only the monitor-facing address and serves only the monitor; the first SSH connection to an address shows its fingerprint and asks you; new `webhook-ids` command; credential files are private from the first byte |
 | `go2rtc.example.yaml` | `api` and `rtsp` listen on `127.0.0.1` |
-| By hand | broker access list ([06](06-security.md#broker-login)), secret webhook names, go2rtc settings |
+| By hand | broker access list ([06](../06-security.md#broker-login)), secret webhook names, go2rtc settings |
 
 ## Before you start
 
@@ -58,7 +58,7 @@ python3 tools/vimar.py install <MONITOR_IP>
 New things you will see: a warning if `dist/SHA256SUMS` is missing (use the `dist` folder of the kit); and, if this PC
 has never connected to that address, the monitor's **SSH fingerprint** with the question *Type yes if it is the same*.
 Your PC knows the monitor from the first installation, so you are normally not asked. If you are (new PC, new address),
-compare with the fingerprint that the monitor printed when you rooted it ([root guide, step 3](02-root-and-backup.md)),
+compare with the fingerprint that the monitor printed when you rooted it ([root guide, step 3](../02-root-and-backup.md)),
 or read it on the monitor's serial console:
 
 ```sh
@@ -85,10 +85,10 @@ must print **1** (`0` means the old program is still there: repeat step 3 with t
 
 1. **HACS:** update *Vimar K40955 door card* to the new release (pick the version tag), restart Home Assistant.
 2. **go2rtc.** Merge the `api:` and `rtsp:` lines of the new
-   [`go2rtc.example.yaml`](../home-assistant/go2rtc.example.yaml) into `/config/go2rtc.yaml`, restart Home Assistant,
+   [`go2rtc.example.yaml`](../../home-assistant/go2rtc.example.yaml) into `/config/go2rtc.yaml`, restart Home Assistant,
    and change the Generic Camera's still image URL to `http://127.0.0.1:1984/api/frame.jpeg?src=vimar_k40955`
    (Settings → Devices & services → Generic Camera → Configure). If go2rtc is not on the Home Assistant machine,
-   read [06](06-security.md#go2rtc) first.
+   read [06](../06-security.md#go2rtc) first.
 3. **Webhooks.** On the machine where your files are (or after copying them to the PC):
 
    ```sh
@@ -99,8 +99,8 @@ must print **1** (`0` means the old program is still there: repeat step 3 with t
    Restart Home Assistant. Both files get the same random suffix, and nothing else in them changes.
 4. **`say` action.** If you use `media:`: add the folders to `allowlist_external_dirs` and the URL prefixes to
    `allowlist_external_urls` in `configuration.yaml`, restart.
-5. **Broker access list (optional; on the Home Assistant add-on it did not take effect for Home Assistant users, see [06](06-security.md#broker-login)).** Follow the steps at the top of
-   [`mosquitto-accesscontrollist.example`](../home-assistant/mosquitto-accesscontrollist.example). Write the blocks
+5. **Broker access list (optional; on the Home Assistant add-on it did not take effect for Home Assistant users, see [06](../06-security.md#broker-login)).** Follow the steps at the top of
+   [`mosquitto-accesscontrollist.example`](../../home-assistant/mosquitto-accesscontrollist.example). Write the blocks
    for **all** your MQTT users first. Then restart the Mosquitto add-on and check that your other devices still work.
 
 ## Step 6 — test it

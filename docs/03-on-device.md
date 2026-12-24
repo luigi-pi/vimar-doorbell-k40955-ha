@@ -136,7 +136,7 @@ skipped the camera-off at the end of every later call.
 
 **Updating an existing install:** run the install command of 3.3 again and reboot the monitor
 (the new `boot.sh`, `vimarbridge`, `vimaraudio` and `vimarlog` are copied; the old ones are kept as `*.prev`).
-A step-by-step update with a backup and a test is in [update-ring-fix.md](update-ring-fix.md) (chime and camera
+A step-by-step update with a backup and a test is in [update-ring-fix.md](updates/update-ring-fix.md) (chime and camera
 cut after 3-4 s when *save a picture at every ring* is on).
 
 Continue with [step 4](04-home-assistant.md).

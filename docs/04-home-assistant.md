@@ -211,7 +211,7 @@ hang-up, the ring ended, the call was taken over; log, at DEBUG: `video closed w
 released now …`) and when the page is hidden within 5 s **after** the video was closed (Hang up, screen switched
 off right away; log: `page hidden, no video open: stream released now …`): the stream is released at once
 instead of waiting for the frozen timer. Without this the phone stayed a go2rtc consumer, and the
-indoor monitor stayed occupied, until the app was force-stopped: [update-card-background-fix.md](update-card-background-fix.md).
+indoor monitor stayed occupied, until the app was force-stopped: [update-card-background-fix.md](updates/update-card-background-fix.md).
 go2rtc notices the closed WebRTC connection after about 5–6 s and then stops the relay (see 4.3). When the
 page is visible again the card shows **Start video**; it does not reconnect by itself, because that would
 open a new session on the indoor monitor each time you unlock the phone.
@@ -418,8 +418,8 @@ It is not known whether the failed first try or the 1 s without any write caused
 | No video, relay log `NO REPLY to the live open` / `never reached play` | the monitor changed its stream key (SyncTime): [key-rotation.md](key-rotation.md); test with `quii_lan.py … --probe 5` |
 | Video works, no door audio / no talk‑back | `vimaraudio started` in the status (3.4); HTTPS internal URL and Autoplay (4.7) |
 | The indoor monitor says *device occupied* | a phone or dashboard is showing the video; close it (see the note in 4.6) |
-| With *save a picture at every ring* on: the chime stops after 3-4 s, the monitor's screen goes black, the Hi-Fi chime automation does not run | the bridge cut the ring's camera when the snapshot's viewer left: update `vimarbridge`, [update-ring-fix.md](update-ring-fix.md) |
+| With *save a picture at every ring* on: the chime stops after 3-4 s, the monitor's screen goes black, the Hi-Fi chime automation does not run | the bridge cut the ring's camera when the snapshot's viewer left: update `vimarbridge`, [update-ring-fix.md](updates/update-ring-fix.md) |
 | The video spins forever on mobile data, works on Wi-Fi | the phone's mobile network cannot be reached for the media (symmetric NAT): see [4.9](#49-away-from-home-remote-access) |
 | The video keeps running with the phone locked | look for `custom_components.vimar_k40955.card … page hidden` in the logs; none means the app did not deliver `visibilitychange` (note the app version); `hidden_ends_call` (4.6); the go2rtc line in 4.3 |
-| The phone is still a go2rtc consumer (WebRTC, Android user agent) minutes after Hang up or after a call ended with the screen off, the monitor stays occupied | the video ended while the screen was off (or within 5 s of Hang up) and the frozen timer never closed the stream: update the card to **1.0.3** (the log must show `card 1.0.3 loaded`; if not, an older copy is loaded first), [update-card-background-fix.md](update-card-background-fix.md) (until then: force-stop the app) |
+| The phone is still a go2rtc consumer (WebRTC, Android user agent) minutes after Hang up or after a call ended with the screen off, the monitor stays occupied | the video ended while the screen was off (or within 5 s of Hang up) and the frozen timer never closed the stream: update the card to **1.0.3** (the log must show `card 1.0.3 loaded`; if not, an older copy is loaded first), [update-card-background-fix.md](updates/update-card-background-fix.md) (until then: force-stop the app) |
 | The indoor monitor's screen is interrupted every few minutes | a stale viewer keeps the relay alive: every relay restart opens a new session on the monitor. Look at `session end:` lines and their `ran … s` |

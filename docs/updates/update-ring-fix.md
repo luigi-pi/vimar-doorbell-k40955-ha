@@ -42,7 +42,7 @@ The new code runs only in one situation: *the monitor is ringing and a video vie
 - The intercom is unavailable for about **3 minutes** while the monitor restarts. Do it when no
   visitor is expected.
 - You need the kit folder of your first installation (it holds your `bridge.conf`), a PC that can
-  reach the monitor, and the commands you used in [step 3](03-on-device.md#33-install).
+  reach the monitor, and the commands you used in [step 3](../03-on-device.md#33-install).
 - `<MONITOR_IP>` is the address of your monitor, as in the other steps.
 
 ## Step 1 - get the new programs
@@ -62,7 +62,7 @@ Unzip the kit into a **new folder**. Then copy these two files from your *old* k
 - `bridge.conf` (your MQTT settings),
 - `broker.pem`, if you have one there (if not, the installer fetches it again).
 
-**Or build it yourself** (to run only code you compiled): follow [building.md](building.md), then do
+**Or build it yourself** (to run only code you compiled): follow [building.md](../building.md), then do
 the copy above.
 
 ## Step 2 - keep a copy of the working program
@@ -79,7 +79,7 @@ rely on it if you install more than once.)
 
 ## Step 3 - install
 
-In the **new** folder (the command is the one from [3.3](03-on-device.md#33-install)):
+In the **new** folder (the command is the one from [3.3](../03-on-device.md#33-install)):
 
 **Windows**
 ```
@@ -107,7 +107,7 @@ Wait about 3 minutes.
 python tools\vimar.py status <MONITOR_IP>
 ```
 
-(Linux: `python3 tools/vimar.py status <MONITOR_IP>`.) As in [3.4](03-on-device.md#34-check) you want
+(Linux: `python3 tools/vimar.py status <MONITOR_IP>`.) As in [3.4](../03-on-device.md#34-check) you want
 to see `OK: mainapp behind the bridge`, `vimaraudio started` and three process numbers under
 *running*.
 
@@ -165,5 +165,5 @@ want to help: before going back, set the log verbosity to **DEBUG**, ring once, 
 off), the bridge keeps these two messages instead of passing them on. When the state returns to *idle*
 (the ring ended, or the call that followed it ended) it sends them once, unchanged - unless a new viewer
 has opened meanwhile, whose own close will bring them. Messages are never invented and never dropped, so
-the bus ends in the same state as before. The code is in [`on-device/vimarbridge.c`](../on-device/vimarbridge.c)
+the bus ends in the same state as before. The code is in [`on-device/vimarbridge.c`](../../on-device/vimarbridge.c)
 (search for `ring_hold` and `defer_end`).

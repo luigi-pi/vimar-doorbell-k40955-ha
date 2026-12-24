@@ -114,7 +114,7 @@ load the new card file.)
    [My phone still runs an old card](#my-phone-still-runs-an-old-card).
    Then check (after each test):
    - go2rtc: open `http://127.0.0.1:1984` **on the Home Assistant machine** (go2rtc listens only there since the
-     security hardening, [docs/06](06-security.md); from your PC: `ssh -L 1984:127.0.0.1:1984 <user>@<HA_IP>`, then
+     security hardening, [docs/06](../06-security.md); from your PC: `ssh -L 1984:127.0.0.1:1984 <user>@<HA_IP>`, then
      `http://127.0.0.1:1984`), look at your Vimar stream: **no consumer** from the phone and no running producer.
    - **Settings → System → Logs → Show raw logs**, search `vimar`. You should see, in this order:
      ```

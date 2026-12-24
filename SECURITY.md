@@ -23,7 +23,7 @@ Mosquitto are not part of this project; problems there go to their authors.
 ## Hardening guide
 
 What is exposed, what to change and how to check it from another computer: [docs/06-security.md](docs/06-security.md).
-Updating an existing installation: [docs/update-security-hardening.md](docs/update-security-hardening.md).
+Updating an existing installation: [docs/updates/update-security-hardening.md](docs/updates/update-security-hardening.md).
 
 ## Supported versions
 

@@ -22,7 +22,7 @@ Tested: card logic and DOM tests (Playwright, Chromium); `quii_lan.py` against a
 
 ## Stream key guard, `getkey` that never fails silently
 
-- Cause of the "video stops, no reply to the live open" incident: the monitor renews its stream key when `mainapp` starts after `SyncTime`; the saved key is then silently wrong ([docs/key-rotation.md](docs/key-rotation.md)).
+- Cause of the "video stops, no reply to the live open" incident: the monitor renews its stream key when `mainapp` starts after `SyncTime`; the saved key is then silently wrong ([docs/key-rotation.md](../key-rotation.md)).
 - `on-device/keyguard.sh` (new) + `boot.sh` `key_guard()`: before every mainapp start restores the saved key state if it changed and keeps `SyncTime` ahead; logs `key guard: …` (boot.log, HA `vimar.supervisor`). `vimar.py keyguard` tests the key and saves the state; `status` shows it; `install.sh`/`install` copy it.
 - `quii_lan.py`: stage-aware errors (`NO REPLY to the live open … key`, setup timeout, cannot connect, stream stalled) and `--probe SECONDS` (exit 0/3/4/5/1).
 - `vimar.py getkey`: log file `work/getkey.log`, ssh time limits, guaranteed cleanup of `/tmp/vgetkey`, final `RESULT:` line, diagnostics when the label search fails (saved key tested against the monitor, monitor state, label-free candidate search verified against the monitor).

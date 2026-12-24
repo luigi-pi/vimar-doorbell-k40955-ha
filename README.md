@@ -71,7 +71,7 @@ Then do the steps in order:
 
 Then read **[Security](docs/06-security.md)** (about ten minutes): it lists what this kit exposes on your network and
 what to change, among others to keep go2rtc on the Home Assistant machine and to limit the monitor's MQTT login. Already
-installed? [Update: security hardening](docs/update-security-hardening.md).
+installed? [Update: security hardening](docs/updates/update-security-hardening.md).
 
 ### Windows and Linux
 
@@ -136,24 +136,14 @@ package, the go2rtc stream and the relay script stay as in the guide (steps 1–
 
 | Path | What it is |
 |---|---|
-| `docs/` | the guide (steps 1–4), [get the stream key](docs/get-stream-key.md), [building](docs/building.md), the [manual method](docs/manual-root.md), [update: chime and camera stay on during a ring](docs/update-ring-fix.md), [update: the card lets go of the video when the screen is off](docs/update-card-background-fix.md), [security](docs/06-security.md) and its [update](docs/update-security-hardening.md) |
-| `tools/vimar.py` | PC helper for Windows / Linux: `serve`, `backup`, `install`, `getkey`, `status`, `webhook-ids` |
-| `tests/` | tests that run on a PC and in CI (bridge command handling, audio parser, `say` checks, recovery flow, broker access list, webhook names) |
+| `docs/` | the guide, steps 1–6 (`01-…` to `06-security.md`), plus [building](docs/building.md), [get the stream key](docs/get-stream-key.md), the [manual method](docs/manual-root.md) and the [update guides](docs/updates/README.md) |
+| `tools/vimar.py` | PC helper (Windows / Linux): `serve`, `backup`, `install`, `getkey`, `status`, `webhook-ids` |
+| `on-device/` | the programs and scripts that run **on the monitor** (bridge, audio helper, boot script, SSH, patches, key reader) |
+| `home-assistant/` | what goes into **Home Assistant**: video relay, door card, package, dashboard view, go2rtc and broker examples |
+| `custom_components/`, `hacs.json` | optional [HACS](#install-the-door-card-with-hacs-optional) package (card and `say` service) |
+| `tests/` | tests that run on a PC and in CI |
+| `build.sh` | builds the monitor programs into `dist/` (also run by GitHub Actions for the Releases) |
 | `SECURITY.md` | how to report a problem |
-| `custom_components/vimar_k40955/`, `hacs.json` | optional [HACS](#install-the-door-card-with-hacs-optional) package of the dashboard card (a copy of `home-assistant/vimar-door-card.js`, kept identical by CI) |
-| `build.sh` | builds the three monitor programs into `dist/` (also run by GitHub Actions for the Releases) |
-| `on-device/ssh/` | scripts run on the monitor in step 2: temporary SSH server, make it permanent / undo |
-| `on-device/vimarbridge.c` | door‑bus (UART) ⇄ MQTT bridge: ring, gate, remote answer, call state, reboot button, CPU / memory sensors |
-| `on-device/vimaraudio/` | door audio helper (listen + talk‑back over RTSP) |
-| `on-device/lua-patch/` | tool that patches a copy of the monitor's UI so a phone can watch during a ring |
-| `on-device/keylock/` | tool that patches a copy of the monitor's main program so the video key stays valid |
-| `on-device/getkey/` | `vgetkey`: reads the video stream key out of the running monitor (no cloud) |
-| `on-device/boot.sh` | started at power‑on: puts the bridge, the patches and the audio helper in place |
-| `on-device/install.sh`, `swap_vb.sh`, `ramtest.sh`, `lua-patch/lua_b1.sh` | development helpers (Linux shell); not needed for an installation |
-| `home-assistant/quii_lan.py` | lean LAN video relay for go2rtc (`exec:` source) |
-| `home-assistant/vimar-door-card.js` | the door card for your dashboard |
-| `home-assistant/vimar_doorbell.yaml` | HA package: notification, call ownership, monitor priority |
-| `home-assistant/door_view.yaml` | the dashboard view that holds the card |
 
 Comments in the source refer to `T…` numbers and to `docs/08`, `docs/09`: those are entries of the
 author's research log, which is not part of this repository.
@@ -204,6 +194,7 @@ Not affiliated with or endorsed by Vimar or Qualvision. “Vimar”, “VIEW” 
 respective owners, used here only to identify the hardware.
 
 
-## Central diagnostics
+## Diagnostics
 
-The Home Assistant package includes a Vimar log-level selector (INFO/WARNING/ERROR/DEBUG). On-device diagnostic messages are forwarded through the existing `vimarbridge` MQTT connection; `quii_lan.py` forwards camera diagnostics through a local-only HA webhook. View accepted Vimar messages in **Settings → System → Logs → Show raw logs**. See [docs/04-home-assistant.md](docs/04-home-assistant.md#central-vimar-logs). The monitor sender is best-effort and non-blocking; local RAM logs remain the fallback.
+Vimar log messages from the monitor and the video relay can be collected in Home Assistant's log:
+[docs/04-home-assistant.md](docs/04-home-assistant.md#central-vimar-logs).
