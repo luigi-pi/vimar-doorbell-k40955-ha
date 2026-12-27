@@ -56,6 +56,7 @@ jobs:
           sh tests/run_bridge_retain.sh          # retained MQTT commands are ignored, live ones act
           sh tests/run_vimaraudio_parse.sh       # request-head parsing of the audio helper
           sh tests/test_broker_acl.sh            # the broker access list does what docs/06-security.md says
+          node tests/test_card_mode.mjs          # the card's WebRTC / MSE switch (logic) and the card copy / version match
 
       - name: Pack the kit (all files of the repository + dist/)
         run: |

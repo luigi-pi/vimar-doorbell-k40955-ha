@@ -23,6 +23,14 @@
  * Log: opening / closing of the video, with the reason, goes to Home Assistant's log as logger custom_components.vimar_k40955.card (system_log.write),
  * filtered by the same verbosity selector as the other Vimar components (input_select.vimar_log_level).
  *
+ * Video transport switch (WebRTC / MSE): a small switch under the video. WebRTC = video, door audio and the phone's
+ * microphone (talk-back). MSE = video and door audio only, NO microphone: you cannot talk to the door. MSE goes through
+ * the normal Home Assistant address, so it also works on a mobile network where WebRTC cannot connect (symmetric NAT,
+ * docs/04-home-assistant.md 4.9). The choice is kept on this device (browser storage); `mode` is the starting value.
+ * Changing it while the video plays closes the video: tap Start video again (a stop followed by an immediate start would
+ * restart the relay and the indoor monitor's session within seconds, T35). During a call this phone holds, Start video is
+ * not offered, so the running video is kept and the new transport applies from the next start.
+ *
  * Install: copy this file to /config/www/, add the dashboard resource /local/vimar-door-card.js (JavaScript
  * module), then use the card:
  *   type: custom:vimar-door-card
@@ -38,8 +46,9 @@ export const DEFAULTS = {
   save_script: 'vimar_save_picture',                // the video's save (floppy) button: HA saves the picture in
                                                     // /media/vimar/. '' = the WebRTC card's browser download
   topic: 'vimar/k40955/cmd',
-  mode: 'webrtc',
-  media: 'video,audio,microphone',
+  mode: 'webrtc',                                   // 'webrtc' or 'mse': starting value of the switch (see above)
+  mode_switch: true,                                // show the WebRTC / MSE switch under the video
+  media: 'video,audio,microphone',                  // 'microphone' is dropped in MSE mode
   muted: false,                                     // needs "Autoplay videos" in the Android companion app (T42)
   autostart: true,                                  // open the video when the view is opened (idle / viewing only)
   autostart_ringing: false,                         // also during a ring. mainapp treats a live session opened
@@ -53,7 +62,7 @@ export const DEFAULTS = {
 
 /** Same as "version" in custom_components/vimar_k40955/manifest.json (the release number). Logged once per page load, so
  *  a log shows which copy of this file the browser or the phone app really runs. */
-export const CARD_VERSION = '1.0.4';
+export const CARD_VERSION = '1.0.5';
 let versionLogged = false;
 
 const LOG_LEVELS = ['ERROR', 'WARNING', 'INFO', 'DEBUG'];
@@ -64,6 +73,37 @@ export function logAllowed(level, selected) {
   let have = LOG_LEVELS.indexOf(String(selected || '').toUpperCase());
   if (have < 0) have = LOG_LEVELS.indexOf('INFO');
   return want >= 0 && want <= have;
+}
+
+/** Browser-storage key of this device's choice of video transport. */
+export const MODE_KEY = 'vimar-door-card-mode';
+
+/** Text shown when MSE is the transport. */
+export const MSE_NOTE = 'MSE: video and door audio only, no microphone. You cannot talk to the door.';
+export const PENDING_NOTE = 'The running video keeps its transport; the new one applies the next time the video is started.';
+
+/** Transport to use: this device's own choice (the switch) if it is valid, else the configured mode. */
+export function pickMode(cfgMode, stored) {
+  return stored === 'webrtc' || stored === 'mse' ? stored : cfgMode;
+}
+
+/** Which button of the switch is lit for a mode value (a list such as 'webrtc,mse' counts as WebRTC). */
+export function modeButton(mode) {
+  return String(mode).trim().toLowerCase() === 'mse' ? 'mse' : 'webrtc';
+}
+
+/** media for the WebRTC card: MSE has no microphone path, so it is dropped there (no permission prompt either). */
+export function mediaFor(mode, media) {
+  if (modeButton(mode) !== 'mse') return media;
+  const m = String(media).split(',').map(x => x.trim()).filter(x => x && x !== 'microphone');
+  return (m.length ? m : ['video', 'audio']).join(',');
+}
+
+function readMode() {
+  try { return typeof localStorage !== 'undefined' ? localStorage.getItem(MODE_KEY) : null; } catch (e) { return null; }
+}
+function writeMode(v) {
+  try { if (typeof localStorage !== 'undefined') localStorage.setItem(MODE_KEY, v); } catch (e) { /* private window etc. */ }
 }
 
 /* ---- logic (no DOM; tested with node, test/logic_test.mjs) --------------------------------------------- */
@@ -164,6 +204,13 @@ const CSS = `
   .answer.ring { animation: ring 0.8s ease-in-out infinite alternate; }
   @keyframes ring { from { transform: scale(1); } to { transform: scale(1.12); } }
   .err { padding: 12px; color: var(--error-color, red); }
+  .mode { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 12px 0; }
+  .mode[hidden], .mnote[hidden] { display: none; }
+  .mode .mlabel { color: var(--secondary-text-color); }
+  .mode button { border: 1px solid var(--primary-color); background: none; color: var(--primary-text-color);
+        border-radius: 16px; padding: 4px 14px; font: inherit; cursor: pointer; }
+  .mode button.on { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+  .mnote { padding: 4px 12px 0; text-align: center; color: var(--secondary-text-color); font-size: 0.9em; }
 `;
 
 // The WebRTC card's own style: as in door_views.yaml (no fullscreen / picture-in-picture buttons).
@@ -178,6 +225,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
   class VimarDoorCard extends HTMLElement {
     setConfig(config) {
       this._cfg = Object.assign({}, DEFAULTS, config);
+      this._modeNow = pickMode(this._cfg.mode, readMode());
       this._m = {live: false, myCall: false};
       this._key = '';
       this._cam = null;
@@ -288,6 +336,10 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
         <ha-card>
           <div class="video"><button class="ph"><ha-icon icon="mdi:play-circle-outline"></ha-icon>
             <span>Start video</span></button></div>
+          <div class="mode"><span class="mlabel">Video</span>
+            <button class="m-webrtc" data-m="webrtc" title="Video, door audio and microphone (talk-back)">WebRTC</button>
+            <button class="m-mse" data-m="mse" title="${MSE_NOTE}">MSE</button></div>
+          <div class="mnote" hidden>${MSE_NOTE}</div>
           <div class="slide"><div class="fill"></div><div class="label">Slide to open the gate</div>
             <div class="thumb"><ha-icon icon="mdi:key-variant"></ha-icon></div></div>
           <div class="status"></div>
@@ -299,6 +351,9 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
       r.querySelector('.ph').addEventListener('click', () => this._start());
       r.querySelector('.answer').addEventListener('click', () => this._answer());
       r.querySelector('.hangup').addEventListener('click', () => this._hangup());
+      r.querySelector('.mode').hidden = !this._cfg.mode_switch;
+      for (const b of r.querySelectorAll('.mode button')) b.addEventListener('click', () => this._setMode(b.dataset.m));
+      this._syncMode();
       this._slider(r.querySelector('.slide'));
     }
 
@@ -394,6 +449,7 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
         .map(s => ({user_id: s.attributes.user_id, name: s.attributes.friendly_name || s.entity_id}));
       r.querySelector('.status').textContent = statusText(st, owner, persons);
       this._show();
+      this._syncMode();
     }
 
     /** Put the WebRTC card or the placeholder into the video area, according to this._m.live. */
@@ -436,10 +492,15 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
         }
         return;
       }
+      if (this._cam && this._camMode !== this._modeNow) {   // not on screen here (returned above otherwise)
+        this._release();                      // a recently removed element may still hold its stream
+        this._cam = null;
+      }
       if (!this._cam) {                       // one element, reused: a quick stop/start keeps one connection
+        this._camMode = this._modeNow;
         this._cam = document.createElement('webrtc-camera');
         this._cam.setConfig({
-          streams: [{url: this._cfg.stream, mode: this._cfg.mode, media: this._cfg.media}],
+          streams: [{url: this._cfg.stream, mode: this._modeNow, media: mediaFor(this._modeNow, this._cfg.media)}],
           muted: this._cfg.muted, ui: true, style: CAM_STYLE,
         });
         // The WebRTC card's save (floppy) button calls its saveScreenshot(), a download in the browser.
@@ -450,6 +511,45 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
       ph.hidden = true;
       box.classList.add('live');
       box.appendChild(this._cam);
+    }
+
+    /** Light the button of the transport in use; the MSE note is shown while MSE is in use. */
+    _syncMode() {
+      const r = this.shadowRoot, cur = modeButton(this._modeNow);
+      if (!r) return;
+      for (const b of r.querySelectorAll('.mode button')) {
+        b.classList.toggle('on', b.dataset.m === cur);
+        b.setAttribute('aria-pressed', b.dataset.m === cur ? 'true' : 'false');
+      }
+      // the running video still uses the other transport (switched during my own call): say when it takes effect
+      const pending = !!(this._m.live && this._cam && this._camMode !== undefined && modeButton(this._camMode) !== cur);
+      const note = [cur === 'mse' ? MSE_NOTE : '', pending ? PENDING_NOTE : ''].filter(Boolean).join(' ');
+      const el = r.querySelector('.mnote');
+      el.textContent = note;
+      el.hidden = !(this._cfg.mode_switch && note);
+    }
+
+    /** The switch. Only this device's choice changes (browser storage); nothing is sent to HA or to the bridge. */
+    _setMode(m) {
+      if (modeButton(m) === modeButton(this._modeNow)) return;
+      const from = modeButton(this._modeNow);
+      this._modeNow = m;
+      writeMode(m);
+      this._log('INFO', `video mode ${from} -> ${m} (switch)${m === 'mse' ? ': no microphone, no talk-back' : ''}`);
+      if (this._m.live && !startAllowed(this._cfg, this._state())) {
+        // A call this phone holds: Start video is not offered then, so closing now would leave no picture for the
+        // rest of the call. The running video stays; the next start uses the new transport.
+        this._log('INFO', `video mode ${m} applies from the next video start (a call is running, the video is kept)`);
+      } else if (this._m.live) {
+        // A new transport is a new stream. Closing and opening at once would restart the relay and the indoor
+        // monitor's video session within seconds (T35): close it, the user starts it again.
+        this._release();
+        this._closed(`video mode switched to ${m}: tap Start video`);
+        this._m = {live: false, myCall: this._m.myCall};
+        this._key = '';
+        this._update();
+      }
+      this._syncMode();
     }
 
     _start() {
