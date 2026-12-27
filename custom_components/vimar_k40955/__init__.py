@@ -31,6 +31,8 @@ CARD_URL = f"/{DOMAIN}/vimar-door-card.js"
 _CARD_FILE = Path(__file__).parent / "vimar-door-card.js"
 
 CONF_HOST = "host"
+CONF_VIDEO_MODE = "video_mode"                              # options: "webrtc" (default) or "mse"
+VIDEO_MODE_ENTITY = "sensor.vimar_k40955_video_mode"       # state read by the card (no platform, no polling)
 MQTT_BASE = "vimar/k40955"                                  # same base as the monitor's bridge and the package
 CALL_STATE = "sensor.vimar_k40955_call_state"
 CALL_OWNER = "input_text.vimar_call_owner"                  # optional entity of the package
@@ -60,6 +62,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     integration = await async_get_integration(hass, DOMAIN)
     data["url"] = f"{CARD_URL}?v={integration.version}"   # new version -> the browser loads the new file
     add_extra_js_url(hass, data["url"])
+
+    mode = entry.options.get(CONF_VIDEO_MODE)
+    hass.states.async_set(VIDEO_MODE_ENTITY, mode if mode in ("webrtc", "mse") else "webrtc",
+                          {"friendly_name": "Vimar video transport", "icon": "mdi:video-wireless"})
+    _LOGGER.info("video transport option: %s (the card applies it from the next video start)",
+                 hass.states.get(VIDEO_MODE_ENTITY).state)
 
     data["host"] = entry.options.get(CONF_HOST) or entry.data.get(CONF_HOST) or ""
     data["lock"] = asyncio.Lock()
@@ -143,6 +151,7 @@ async def _say(hass: HomeAssistant, call: ServiceCall) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Take the card out of the frontend again (the served path stays until the next restart)."""
     hass.services.async_remove(DOMAIN, "say")
+    hass.states.async_remove(VIDEO_MODE_ENTITY)
     url = hass.data.get(DOMAIN, {}).pop("url", None)
     if url:
         remove_extra_js_url(hass, url)

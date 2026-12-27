@@ -220,19 +220,21 @@ If **you** own an HA call (you answered from HA) the video is kept in the backgr
 screen-off automation (4.7, *Interactive* sensor) and the 120 s limit end the call. To close the video and end
 the call as soon as the page is hidden, set `hidden_ends_call: true` in the card configuration.
 
-**Video transport switch (WebRTC / MSE).** Under the video there is a switch with two buttons (card 1.0.5):
+**Video transport (WebRTC / MSE).** Chosen in the integration's options: *Settings > Devices & services > Vimar K40955 >
+cogwheel (Configure) > Video transport in the door card* (card 1.0.6):
 
-| Button | What you get |
+| Option | What you get |
 |---|---|
 | **WebRTC** (default) | video, door audio and your phone's microphone: you can talk to the door |
 | **MSE** | video and door audio only, **no microphone: you cannot talk to the door**. It goes through the normal Home Assistant address, so it also works on a mobile network where WebRTC cannot connect (see [4.9](#49-away-from-home-remote-access)) |
 
-The choice is kept on that device (in the browser's storage) and nothing is sent to Home Assistant or to the monitor.
-`mode: mse` in the card configuration only sets the starting value; `mode_switch: false` hides the switch. If you
-change it while the video plays, the video closes and you tap **Start video** again (an immediate restart would
-restart the camera relay and the indoor monitor's session within seconds). During a call that this phone holds
-the video keeps running and the new transport applies from the next start; the card says so under the switch.
-Every change is logged (`video mode webrtc -> mse (switch)`).
+The option is **for all phones** (it is not per device). The integration publishes it as the state of
+`sensor.vimar_k40955_video_mode`, which the card reads; nothing is sent to the monitor or the bridge. `mode: mse` in
+one card's configuration overrides the option for that card. A change applies the next time the video is started: a
+running video keeps its transport (an immediate restart would restart the camera relay and the indoor monitor's
+session within seconds, T35), and the card says so under the video. While MSE is in use the card shows the note
+"no microphone". The change is logged by the card (`video transport option: webrtc -> mse`) and by the integration.
+(Card 1.0.5 had a switch under the video instead; it was removed in 1.0.6.)
 
 ## 4.7 Companion app settings (Android)
 
@@ -325,7 +327,7 @@ side is then harmless.
 | VPN into the home network (WireGuard, Tailscale) | no port opened to the internet; talk-back keeps working; the phone behaves as if it were at home. Recommended |
 | Forward 8555 (TCP and UDP) | see below |
 | TURN relay on a server of your own | works everywhere; needs a server and credentials in go2rtc's `ice_servers` |
-| the card's **MSE** switch (4.6) | video and door audio through the normal Home Assistant address; no microphone, so no talk-back. Switch it on the phone, no configuration needed |
+| the **MSE** video transport (4.6; integration options, cogwheel) | video and door audio through the normal Home Assistant address; no microphone, so no talk-back. Applies to all phones |
 
 **Forwarding 8555.** On the router forward port 8555, **TCP and UDP**, to the machine that runs go2rtc (not a DMZ,
 UPnP off), make sure the add-on or container publishes that port, and tell go2rtc its outside address in

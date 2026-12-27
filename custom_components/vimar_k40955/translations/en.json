@@ -18,8 +18,20 @@
       "init": {
         "title": "Vimar K40955",
         "data": {
-          "host": "Monitor IP (for the say service)"
+          "host": "Monitor IP (for the say service)",
+          "video_mode": "Video transport in the door card"
+        },
+        "data_description": {
+          "video_mode": "WebRTC: video, door audio and microphone (talk-back). MSE: video and door audio only, NO microphone, no talk-back; it works through the normal Home Assistant address, also on mobile networks where WebRTC does not connect. Applies the next time the video is started."
         }
+      }
+    }
+  },
+  "selector": {
+    "video_mode": {
+      "options": {
+        "webrtc": "WebRTC (video + audio + talk-back)",
+        "mse": "MSE (video + door audio, no microphone)"
       }
     }
   }
