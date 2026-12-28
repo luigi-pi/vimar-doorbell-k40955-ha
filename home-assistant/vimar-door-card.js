@@ -60,8 +60,9 @@ export const DEFAULTS = {
 
 /** Same as "version" in custom_components/vimar_k40955/manifest.json (the release number). Logged once per page load, so
  *  a log shows which copy of this file the browser or the phone app really runs. */
-export const CARD_VERSION = '1.0.6';
+export const CARD_VERSION = '1.0.7';
 let versionLogged = false;
+let camCount = 0;                                  // numbers the video elements in the DEBUG log
 
 const LOG_LEVELS = ['ERROR', 'WARNING', 'INFO', 'DEBUG'];
 
@@ -160,6 +161,40 @@ export function statusText(st, owner, persons) {
     return 'Answered by ' + (p ? p.name : 'another device');
   }
   return '';
+}
+
+/* ---- DEBUG diagnostics: why does a video stay on loading? Read only, nothing here changes the video. ------- */
+
+/** State of the WebRTC card's video and connection, as one line. video, pc, wsState, pcState and the mode label are
+ *  internals of that card: whatever is missing shows as '?' or is left out. A track marked (no-data) gets no media. */
+export function videoSnapshot(cam) {
+  try {
+    const v = cam && cam.video;
+    if (!v) return 'no video element';
+    const val = x => (x === undefined || x === null ? '?' : x);
+    const tracks = v.srcObject && v.srcObject.getTracks
+      ? v.srcObject.getTracks().map(t => `${t.kind}:${t.readyState}${t.muted ? '(no-data)' : ''}`).join(',')
+      : '';
+    const root = cam.shadowRoot || cam;
+    const label = root.querySelector && root.querySelector('.mode');
+    return `paused=${val(v.paused)} readyState=${val(v.readyState)} time=${Number(v.currentTime || 0).toFixed(1)} ` +
+      `size=${val(v.videoWidth)}x${val(v.videoHeight)} muted=${val(v.muted)} tracks=${tracks || 'none'} ` +
+      `label='${label ? String(label.textContent || '').trim() : '?'}' ws=${val(cam.wsState)} pc=${val(cam.pcState)}` +
+      (cam.pc ? ` connection=${val(cam.pc.connectionState)} ice=${val(cam.pc.iceConnectionState)}` : '');
+  } catch (e) {
+    return 'unreadable: ' + (e && e.message);
+  }
+}
+
+/** What the phone received, from RTCPeerConnection.getStats(). */
+export function statsText(report) {
+  const out = [];
+  report.forEach(s => {
+    if (s.type !== 'inbound-rtp') return;
+    out.push(`${s.kind} bytes=${s.bytesReceived} packets=${s.packetsReceived}` +
+      (s.kind === 'video' ? ` lost=${s.packetsLost} framesDecoded=${s.framesDecoded} keyFrames=${s.keyFramesDecoded}` : ''));
+  });
+  return out.join('; ') || 'no inbound stream';
 }
 
 /* ---- card ---------------------------------------------------------------------------------------------- */
@@ -264,6 +299,8 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
       // Close the media NOW, inside the event. Not through the WebRTC card's own 5 s timer: the Android app
       // pauses the WebView's timers while it is in the background (WebView.pauseTimers), so that timer would not
       // run until the app is opened again, and the go2rtc consumer and the microphone would stay on.
+      this._diag('closing (page hidden)');
+      this._diagDone = true;                  // _show() would only see the closed element
       try {
         if (this._cam && typeof this._cam.ondisconnect === 'function') this._cam.ondisconnect();
       } catch (e) {
@@ -304,6 +341,35 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
         this._log('WARNING', 'releasing the stream failed: ' + (e && e.message));
       }
       return false;
+    }
+
+    _debugOn() {
+      const sel = this._hass && this._hass.states[this._cfg.log_level];
+      return !!(this._cfg.log && this._hass && logAllowed('DEBUG', sel && sel.state));
+    }
+
+    /** DEBUG: snapshot of the video now, then what was received so far (asynchronous). */
+    _diag(why) {
+      const cam = this._cam, id = this._camId;
+      if (!cam || !this._debugOn()) return;
+      this._log('DEBUG', `cam#${id} ${why}: ${videoSnapshot(cam)}`);
+      try {
+        if (cam.pc && cam.pc.getStats) {
+          cam.pc.getStats().then(r => this._log('DEBUG', `cam#${id} ${why}, received: ${statsText(r)}`)).catch(() => {});
+        }
+      } catch (e) { /* diagnostics must never break the card */ }
+    }
+
+    /** DEBUG: log what the video element does (first picture, waiting, stalled, ...). Once per element. */
+    _watchVideo() {
+      const cam = this._cam, id = this._camId, v = cam && cam.video;
+      if (!v || !v.addEventListener || v.vimarWatched) return;
+      v.vimarWatched = true;
+      for (const ev of ['loadeddata', 'playing', 'waiting', 'stalled', 'pause', 'error']) {
+        v.addEventListener(ev, () => {
+          if (this._debugOn()) this._log('DEBUG', `cam#${id} video event ${ev}: ${videoSnapshot(cam)}`);
+        });
+      }
     }
 
     _opened(why) { this._log('INFO', 'video opened: ' + why); }
@@ -445,6 +511,9 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
       const ph = box.querySelector('.ph');
       if (!this._m.live) {
         if (this._cam && this._cam.parentNode) {
+          if (!this._diagDone) this._diag('closing');
+          this._diagDone = false;
+          this._removedAt = Date.now();
           this._cam.remove();   // WebRTC card closes after its 5 s delay ...
           // ... unless the page is hidden: a video that ends then (my HA call ended by the screen-off hang-up, the ring
           // ended, the call was taken over) would never see that timer run. Close it now. (If the page becomes
@@ -484,6 +553,8 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
       }
       if (!this._cam) {                       // one element, reused: a quick stop/start keeps one connection
         this._camMode = this._modeNow;
+        this._camId = ++camCount;
+        this._removedAt = 0;
         this._cam = document.createElement('webrtc-camera');
         this._cam.setConfig({
           streams: [{url: this._cfg.stream, mode: this._modeNow, media: mediaFor(this._modeNow, this._cfg.media)}],
@@ -497,6 +568,12 @@ if (typeof customElements !== 'undefined' && !customElements.get('vimar-door-car
       ph.hidden = true;
       box.classList.add('live');
       box.appendChild(this._cam);
+      this._watchVideo();
+      if (this._debugOn()) {
+        this._log('DEBUG', `cam#${this._camId} shown, ` + (this._removedAt
+          ? `element reused (removed ${((Date.now() - this._removedAt) / 1000).toFixed(1)} s ago)` : 'new element') +
+          `, mode ${this._camMode}: ${videoSnapshot(this._cam)}`);
+      }
     }
 
     /** The option may change at any time; it is taken over only while no video is shown (applies from the next start). */

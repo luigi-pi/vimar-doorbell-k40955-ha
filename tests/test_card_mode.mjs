@@ -1,5 +1,5 @@
 // Pure logic of the card's WebRTC / MSE transport choice (no DOM): node tests/test_card_mode.mjs
-import {pickMode, modeButton, mediaFor, VIDEO_MODE_ENTITY, MSE_NOTE, DEFAULTS, CARD_VERSION} from '../home-assistant/vimar-door-card.js';
+import {pickMode, modeButton, mediaFor, VIDEO_MODE_ENTITY, MSE_NOTE, DEFAULTS, CARD_VERSION, videoSnapshot, statsText} from '../home-assistant/vimar-door-card.js';
 import {readFileSync} from 'node:fs';
 let fails = 0;
 const eq = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fails++; console.log((ok ? 'ok   ' : 'FAIL ') + name + (ok ? '' : `  got ${JSON.stringify(got)} want ${JSON.stringify(want)}`)); };
@@ -30,4 +30,13 @@ eq('integration copy identical to home-assistant copy',
 const man = JSON.parse(readFileSync(new URL('../custom_components/vimar_k40955/manifest.json', import.meta.url), 'utf8'));
 eq('CARD_VERSION equals manifest version', CARD_VERSION, man.version);
 eq('option entity', VIDEO_MODE_ENTITY, 'sensor.vimar_k40955_video_mode');
+// DEBUG diagnostics: must cope with a WebRTC card that lacks any of the internals
+eq('snapshot without a video element', videoSnapshot({}), 'no video element');
+eq('snapshot without an element', videoSnapshot(null), 'no video element');
+const snap = videoSnapshot({video: {paused: false, readyState: 0, currentTime: 0, videoWidth: 0, videoHeight: 0, muted: false,
+  srcObject: {getTracks: () => [{kind: 'video', readyState: 'live', muted: true}]}}});
+eq('snapshot marks a track without data', /tracks=video:live\(no-data\)/.test(snap) && /ws=\? pc=\?$/.test(snap), true);
+eq('received: video counters', statsText([{type: 'inbound-rtp', kind: 'video', bytesReceived: 5, packetsReceived: 2, packetsLost: 0,
+  framesDecoded: 0, keyFramesDecoded: 0}, {type: 'codec'}]), 'video bytes=5 packets=2 lost=0 framesDecoded=0 keyFrames=0');
+eq('received: nothing', statsText([]), 'no inbound stream');
 console.log('FAILS:', fails); process.exit(fails ? 1 : 0);
